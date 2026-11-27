@@ -3,7 +3,7 @@ Supporting variables and utility methods for the
 STRING protein–protein interaction ingest processing.
 """
 import re
-from typing import Any, Iterable
+from typing import Any
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -290,55 +290,6 @@ def make_string_ppi_edge(
         knowledge_level=knowledge_level,
         agent_type=agent_type,
     )
-
-
-def load_string_to_entrez_mapping(
-    mapping_path: Path | str,
-    supported_taxa: Iterable[str] = SUPPORTED_TAXA.keys(),
-) -> dict[str, list[str]]:
-    """
-    Load the STRING ↔ Entrez gene-ID mapping into a dict keyed by raw STRING ID.
-
-    The file is a tab-separated table with one header line ("# NCBI taxid / entrez
-    / STRING") and three columns per data row: "taxid", "entrez_id", "string_id".
-    Multiple Entrez genes can map to the same STRING protein (paralogs / overlapping
-    annotations), so values are lists of "NCBIGene:" CURIEs preserving STRING's
-    order. Rows for taxa outside "supported_taxa" are skipped to keep the
-    in-memory dict small.
-
-    >>> import io
-    >>> sample = io.StringIO(
-    ...     "# NCBI taxid / entrez / STRING\\n"
-    ...     "9606\\t381\\t9606.ENSP00000000233\\n"
-    ...     "9606\\t9606\\t9606.ENSP00000000412\\n"
-    ...     "4932\\t850001\\t4932.YAL001C\\n"
-    ... )
-    >>> # Helper to exercise the parser without touching disk:
-    >>> from io import StringIO
-    >>> def _parse(stream, taxa):
-    ...     m = {}
-    ...     next(stream)
-    ...     for entry in stream:
-    ...         taxon_id, entrez, sid = entry.rstrip().split("\\t")
-    ...         if taxon_id in taxa:
-    ...             m.setdefault(sid, []).append(f"NCBIGene:{entrez}")
-    ...     return m
-    >>> _parse(sample, {"9606"})
-    {'9606.ENSP00000000233': ['NCBIGene:381'], '9606.ENSP00000000412': ['NCBIGene:9606']}
-    """
-    supported = set(supported_taxa)
-    mapping: dict[str, list[str]] = {}
-    with open(mapping_path) as fh:
-        next(fh)  # discard header
-        for line in fh:
-            parts = line.rstrip("\n").split("\t")
-            if len(parts) != 3:
-                continue
-            taxid, entrez_id, string_id = parts
-            if taxid not in supported:
-                continue
-            mapping.setdefault(string_id, []).append(f"NCBIGene:{entrez_id}")
-    return mapping
 
 
 def sorted_pair_key(p1: str, p2: str, predicate: str = "") -> tuple[str, str, str]:

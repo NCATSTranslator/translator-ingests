@@ -35,7 +35,6 @@ from biolink_model.datamodel.pydanticmodel_v2 import Protein
 from koza.model.graphs import KnowledgeGraph
 
 from translator_ingest.ingests.string.string_utils import (
-    load_string_to_entrez_mapping,
     parse_string_protein_id,
     edges_for_row,
     sorted_pair_key,
@@ -45,7 +44,7 @@ from translator_ingest.ingests.string.string_utils import (
     EDGE_KL_AT,
     COMBINED_SCORE_THRESHOLD
 )
-
+from translator_ingest.ingests.string.maps.entrez_2_string_map import load_string_to_entrez_mapping
 
 STRING_VERSION_API_URL = "https://string-db.org/api/json/version"
 

@@ -17,10 +17,10 @@ from translator_ingest.ingests.string.string_utils import (
     ALWAYS_PREDICATE,
     CONDITIONAL_CHANNEL_PREDICATES,
     edges_for_row,
-    load_string_to_entrez_mapping,
-    parse_string_protein_id,
+	parse_string_protein_id,
     sorted_pair_key,
 )
+from translator_ingest.ingests.string.maps.entrez_2_string_map import load_string_to_entrez_mapping
 
 TEST_DATA_DIR = Path(__file__).resolve().parent
 
