@@ -10,12 +10,13 @@ generate the file for caching within this 'maps' subdirectory of the STRING
 ingest module, and subsequent Koza-configured access by the ingest pipeline.
 """
 
-import io
 from pathlib import Path
 from typing import Iterable
 
+from translator_ingest import TRANSLATOR_INGEST_PATH
 from translator_ingest.ingests.string.string_utils import SUPPORTED_TAXA
 
+cl_lookup_file = TRANSLATOR_INGEST_PATH / "ingests" / "hmdb" / "maps" / "cl_lookup.csv"
 
 def load_string_to_entrez_mapping(
     mapping_path: Path | str,
@@ -64,9 +65,3 @@ def load_string_to_entrez_mapping(
                 continue
             mapping.setdefault(string_id, []).append(f"NCBIGene:{entrez_id}")
     return mapping
-
-def main():
-	pass
-
-if __name__ == "__file__":
-	main()
