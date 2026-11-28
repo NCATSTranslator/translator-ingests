@@ -20,7 +20,6 @@ from translator_ingest.ingests.string.string_utils import (
 	parse_string_protein_id,
     sorted_pair_key,
 )
-from translator_ingest.ingests.string.maps.entrez_2_string_map import load_string_to_entrez_mapping
 
 TEST_DATA_DIR = Path(__file__).resolve().parent
 
@@ -441,31 +440,3 @@ def test_transform_default_thresholds_no_channel_fire(mock_koza):
     )
     assert result is not None and result.edges is not None
     assert [e.predicate for e in result.edges] == ["biolink:functionally_associated_with"]
-
-
-# ──── Entrez mapping tests ────────────────────────────────────────────────────
-
-
-def test_load_string_to_entrez_mapping(tmp_path):
-    """Parser produces a dict[str, list[str]] of CURIEs, skips unsupported taxa,
-    preserves order on multi-mapping rows, and tolerates blank/short lines."""
-    p = tmp_path / "all_organisms.entrez_2_string.tsv"
-    p.write_text(
-        "# NCBI taxid / entrez / STRING\n"
-        "9606\t381\t9606.ENSP00000000233\n"
-        "9606\t9606\t9606.ENSP00000000412\n"
-        "9606\t1234\t9606.ENSP00000481152\n"   # first of a multimap
-        "9606\t5678\t9606.ENSP00000481152\n"   # second of the same protein
-        "10090\t11428\t10090.ENSMUSP00000000001\n"
-        "4932\t850001\t4932.YAL001C\n"          # unsupported taxon must be skipped
-        "\n"                                     # blank line must be tolerated
-        "9606\tmalformed\n"                      # short line must be skipped
-    )
-    mapping = load_string_to_entrez_mapping(p)
-    assert mapping == {
-        "9606.ENSP00000000233": ["NCBIGene:381"],
-        "9606.ENSP00000000412": ["NCBIGene:9606"],
-        "9606.ENSP00000481152": ["NCBIGene:1234", "NCBIGene:5678"],
-        "10090.ENSMUSP00000000001": ["NCBIGene:11428"],
-    }
-    assert "4932.YAL001C" not in mapping

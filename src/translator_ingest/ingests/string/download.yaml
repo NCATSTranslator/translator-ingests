@@ -20,7 +20,7 @@
   local_name: 10116.protein.links.full.txt.gz
 
 #
-# NOTE: for some reason, as of November 25th, subsequent to a version 2.5 release of STRING, the following file
+# NOTE: for some reason, as of November 25th, after a version 2.5 release of STRING, the following file
 #       was unavailable on the web site. A local (temporary-to-permanent) workaround using an older version was coded.
 #
 # Universal STRING ↔ Entrez gene-ID mapping (all species, ~285 MB uncompressed).
