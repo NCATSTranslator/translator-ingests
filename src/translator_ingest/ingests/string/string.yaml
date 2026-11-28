@@ -8,6 +8,10 @@ metadata:
     for human, mouse, and rat, with per-channel biolink predicates.
   rights: 'https://string-db.org/cgi/access'
 
+transform:
+  mappings:
+    - './string_2_entrez_map.yaml'
+
 readers:
   # STRING protein–protein interactions. The transform function lives in
   # string.py decorated with @koza.transform_record(tag="string_ppi").
