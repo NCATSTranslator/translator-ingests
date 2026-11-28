@@ -33,10 +33,8 @@ from translator_ingest import TRANSLATOR_INGEST_PATH
 from translator_ingest.ingests.string.string_utils import SUPPORTED_TAXA
 
 STRING_MAPS_PATH = Path(__file__).parent
-STRING_MAPS_DIR = STRING_MAPS_PATH.absolute()
-
-all_organisms_file = STRING_MAPS_DIR / "all_organisms.entrez_2_string.tsv"
-filtered_entrez_2_string_file = STRING_MAPS_DIR / "string_2_entrez.tsv"
+all_organisms_file = STRING_MAPS_PATH / "all_organisms.entrez_2_string.tsv"
+filtered_entrez_2_string_file = STRING_MAPS_PATH / "string_2_entrez.tsv"
 
 supported = set(SUPPORTED_TAXA.keys())
 mapping: dict[str, list[str]] = {}
