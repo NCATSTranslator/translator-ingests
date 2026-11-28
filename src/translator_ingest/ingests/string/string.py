@@ -25,7 +25,6 @@ Reference implementations consulted:
   * RENCI Automat production graph: https://automat.renci.org/string-db/
 """
 
-from pathlib import Path
 from typing import Any
 
 import koza
@@ -44,15 +43,8 @@ from translator_ingest.ingests.string.string_utils import (
     EDGE_KL_AT,
     COMBINED_SCORE_THRESHOLD
 )
-from translator_ingest.ingests.string.maps.entrez_2_string_map import load_string_to_entrez_mapping
 
 STRING_VERSION_API_URL = "https://string-db.org/api/json/version"
-
-# Filename of the STRING to Entrez gene-ID mapping (universal across species).
-# Downloaded by download.yaml into 'koza.input_files_dir'. Loaded once at the
-# start of the transform to populate 'equivalent_identifiers' on Protein nodes.
-ENTREZ_MAPPING_FILENAME = "all_organisms.entrez_2_string.tsv"
-
 
 def get_latest_version() -> str:
     """
@@ -74,15 +66,7 @@ def get_latest_version() -> str:
 
 @koza.on_data_begin(tag="string_ppi")
 def on_data_begin_string_ppi(koza_transform: koza.KozaTransform) -> None:
-    """
-    Load the STRING to Entrez mapping into 'koza_transform.state["string_to_entrez"]'
-    once per 'string_ppi' transform run. Used by 'transform_string_ppi' to
-    populate 'equivalent_identifiers' on Protein nodes with their NCBIGene
-    equivalents.
-    """
     assert koza_transform.input_files_dir is not None, "Koza Transform 'input_files_dir' variable cannot be null!"
-    mapping_path = Path(koza_transform.input_files_dir) / ENTREZ_MAPPING_FILENAME
-    koza_transform.state["string_to_entrez"] = load_string_to_entrez_mapping(mapping_path)
     # Source record URLs point at the STRING release that was downloaded, not a pinned one.
     koza_transform.state["string_version"] = string_version_from_source_dir(koza_transform.input_files_dir)
 

@@ -19,11 +19,17 @@
 - url: https://stringdb-downloads.org/download/protein.links.full.{version}/10116.protein.links.full.{version}.txt.gz
   local_name: 10116.protein.links.full.txt.gz
 
+#
+# NOTE: for some reason, as of November 25th, subsequent to a version 2.5 release of STRING, the following file
+#       was unavailable on the web site. A local (temporary-to-permanent) workaround using an older version was coded.
+#
 # Universal STRING ↔ Entrez gene-ID mapping (all species, ~285 MB uncompressed).
 # Not iterated by the reader; loaded once at transform start via on_data_begin
 # to populate the 'equivalent_identifiers' slot on Protein nodes with their
 # NCBIGene equivalents. The transform filters this file by SUPPORTED_TAXA
 # at load time so the resident dict only carries human, mouse, and rat entries.
 # Matches the pattern used by Monarch's STRING ingest task.
-- url: https://string-db.org/mapping_files/entrez/all_organisms.entrez_2_string.tsv
-  local_name: all_organisms.entrez_2_string.tsv
+#
+#
+#- url: https://string-db.org/mapping_files/entrez/all_organisms.entrez_2_string.tsv
+#  local_name: all_organisms.entrez_2_string.tsv
