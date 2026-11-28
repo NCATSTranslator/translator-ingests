@@ -96,8 +96,11 @@ def transform_string_ppi(
     if not int(record["combined_score"]) > COMBINED_SCORE_THRESHOLD:
         return None
 
-    subject_id, subject_taxon = parse_string_protein_id(record["protein1"])
-    object_id, object_taxon = parse_string_protein_id(record["protein2"])
+    subject_protein_id = record["protein1"]
+    subject_id, subject_taxon = parse_string_protein_id(subject_protein_id)
+
+    object_protein_id = record["protein2"]
+    object_id, object_taxon = parse_string_protein_id(object_protein_id)
 
     if subject_taxon != object_taxon:
         raise ValueError(
@@ -123,9 +126,21 @@ def transform_string_ppi(
     for pred, _ in new_edges:
         seen_edges.add(sorted_pair_key(subject_id, object_id, pred))
 
-    entrez_map: dict[str, list[str]] = koza_transform.state.setdefault("string_to_entrez", {})
-    subject_equivalents = entrez_map.get(record["protein1"]) or None
-    object_equivalents = entrez_map.get(record["protein2"]) or None
+    # TODO Fix me!
+    # subject_equivalents = entrez_map.get(record["protein1"]) or None
+
+    subject_equivalents = koza_transform.lookup(
+        name=subject_protein_id,
+        map_column="string_id",
+        map_name="string_2_entrez"
+    )
+
+    # object_equivalents = entrez_map.get(record["protein2"]) or None
+    object_equivalents = koza_transform.lookup(
+        name=object_protein_id,
+        map_column="string_id",
+        map_name="string_2_entrez"
+    )
 
     subject_node = Protein(
         id=subject_id,
