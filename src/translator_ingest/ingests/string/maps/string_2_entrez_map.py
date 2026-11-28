@@ -21,8 +21,9 @@ another file named "string_2_entrez.tsv" within this 'maps' subdirectory of the
 STRING ingest module, for subsequent Koza-configured access by the ingest pipeline.
 
 Multiple Entrez genes can map to the same STRING protein (paralogs / overlapping
-annotations), thus the output is a series of tab-delimited 2-tuple (string_id, entrez_id)
+annotations), thus the output is a series of tab-delimited 2-tuple (string_id, entrez_id_list)
 entries, printed in a manner preserving STRING's order in the original input file.
+The 'entrez_id_list' is a comma separated list of Entrez identifiers with an added CURIE prefix NCBIGene
 
 Rows for taxa outside "SUPPORTED_TAXA" are skipped since they are not needed for the ingest task.
 """
@@ -37,14 +38,17 @@ filtered_entrez_2_string_file = STRING_MAPS_PATH / "string_2_entrez.tsv"
 supported = set(SUPPORTED_TAXA.keys())
 mapping: dict[str, list[str]] = {}
 
+with open(all_organisms_file) as input_fh:
+    next(input_fh)  # discard header
+    for line in input_fh:
+        parts = line.rstrip("\n").split("\t")
+        if len(parts) != 3:
+            continue
+        taxid, entrez_id, string_id = parts
+        if taxid not in supported:
+            continue
+        mapping.setdefault(string_id, []).append(f"NCBIGene:{entrez_id}")
+
 with open(filtered_entrez_2_string_file,mode="w") as filtered_fh:
-    with open(all_organisms_file) as input_fh:
-        next(input_fh)  # discard header
-        for line in input_fh:
-            parts = line.rstrip("\n").split("\t")
-            if len(parts) != 3:
-                continue
-            taxid, entrez_id, string_id = parts
-            if taxid not in supported:
-                continue
-            print(string_id, entrez_id, file=filtered_fh, sep="\t")
+    for string_id, entrez_id_list in mapping.items():
+        print(string_id, ",".join(entrez_id_list), file=filtered_fh, sep="\t")
