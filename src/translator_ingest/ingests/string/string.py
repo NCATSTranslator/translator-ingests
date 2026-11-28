@@ -129,18 +129,20 @@ def transform_string_ppi(
     # TODO Fix me!
     # subject_equivalents = entrez_map.get(record["protein1"]) or None
 
-    subject_equivalents = koza_transform.lookup(
+    subject_entrez_ids = koza_transform.lookup(
         name=subject_protein_id,
         map_column="string_id",
         map_name="string_2_entrez"
     )
+    suject_equivalents = subject_entrez_ids.split(",")
 
     # object_equivalents = entrez_map.get(record["protein2"]) or None
-    object_equivalents = koza_transform.lookup(
+    object_entrez_ids = koza_transform.lookup(
         name=object_protein_id,
         map_column="string_id",
         map_name="string_2_entrez"
     )
+    object_equivalents = object_entrez_ids.split(",")
 
     subject_node = Protein(
         id=subject_id,
