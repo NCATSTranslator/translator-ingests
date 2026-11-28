@@ -126,23 +126,19 @@ def transform_string_ppi(
     for pred, _ in new_edges:
         seen_edges.add(sorted_pair_key(subject_id, object_id, pred))
 
-    # TODO Fix me!
-    # subject_equivalents = entrez_map.get(record["protein1"]) or None
-
     subject_entrez_ids = koza_transform.lookup(
         name=subject_protein_id,
         map_column="string_id",
         map_name="string_2_entrez"
     )
-    suject_equivalents = subject_entrez_ids.split(",")
+    subject_equivalents = subject_entrez_ids.split(",") if subject_entrez_ids != subject_protein_id else None
 
-    # object_equivalents = entrez_map.get(record["protein2"]) or None
     object_entrez_ids = koza_transform.lookup(
         name=object_protein_id,
         map_column="string_id",
         map_name="string_2_entrez"
     )
-    object_equivalents = object_entrez_ids.split(",")
+    object_equivalents = object_entrez_ids.split(",") if object_entrez_ids != object_protein_id else None
 
     subject_node = Protein(
         id=subject_id,
