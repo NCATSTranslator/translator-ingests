@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """
 This script generates the mapping file for lookup of Entrez identifiers
 associated with STRING proteins, by taxonomically filtering out the
@@ -27,9 +28,6 @@ Rows for taxa outside "SUPPORTED_TAXA" are skipped since they are not needed for
 """
 
 from pathlib import Path
-from typing import Iterable
-
-from translator_ingest import TRANSLATOR_INGEST_PATH
 from translator_ingest.ingests.string.string_utils import SUPPORTED_TAXA
 
 STRING_MAPS_PATH = Path(__file__).parent
