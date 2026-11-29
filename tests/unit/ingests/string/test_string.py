@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-import koza
+from koza.transform import KozaTransform, Mappings
 
 from biolink_model.datamodel.pydanticmodel_v2 import Protein
 
@@ -47,27 +47,45 @@ def _full_row(
     return row
 
 
-# Fixture mapping for tests: covers the canonical pairs used in the transform
-# tests below. Real ingest loads this via on_data_begin from the 285 MB
-# all_organisms.entrez_2_string.tsv file; tests inject this small dict directly.
-FIXTURE_STRING_TO_ENTREZ: dict[str, list[str]] = {
-    "9606.ENSP00000478725":     ["NCBIGene:7157"],   # plausible TP53-like
-    "9606.ENSP00000478289":     ["NCBIGene:4193"],   # plausible MDM2-like
-    "9606.ENSP00000481152":     ["NCBIGene:1234", "NCBIGene:5678"],  # multi-mapping example
-    "10090.ENSMUSP00000000001": ["NCBIGene:11428"],
-    "10090.ENSMUSP00000000002": ["NCBIGene:11429"],
-    "10116.ENSRNOP00000000001": ["NCBIGene:24152"],
-    "10116.ENSRNOP00000000002": ["NCBIGene:24153"],
-    # NOTE: H3 ("9606.ENSP00000000001" used in some tests) deliberately absent
-    # to exercise the no-mapping code path.
+# Fixture mapping for tests: covers the canonical pairs used in the transform tests below. 
+FIXTURE_STRING_TO_ENTREZ: Mappings = {
+    "string_2_entrez": {
+        "9606.ENSP00000478725": {
+            "entrez_id": "NCBIGene:7157"
+        },  # plausible TP53-like
+        "9606.ENSP00000478289": {
+            "entrez_id": "NCBIGene:4193"
+        },  # plausible MDM2-like
+        "9606.ENSP00000481152": {
+            "entrez_id": "NCBIGene:1234,NCBIGene:5678"
+        },  # multi-mapping example
+        "10090.ENSMUSP00000000001": {
+            "entrez_id": "NCBIGene:11428"
+        },
+        "10090.ENSMUSP00000000002": {
+            "entrez_id": "NCBIGene:11429"
+        },
+        "10116.ENSRNOP00000000001": {
+            "entrez_id": "NCBIGene:24152"
+        },
+        "10116.ENSRNOP00000000002": {
+            "entrez_id": "NCBIGene:24153"
+        },
+        # NOTE: H3 ("9606.ENSP00000000001" used in some tests) deliberately absent
+        # to exercise the no-mapping code path.
+    }
 }
 
 
 @pytest.fixture
-def mock_koza() -> koza.KozaTransform:
+def mock_koza() -> KozaTransform:
     """Fresh MockKozaTransform with empty state and fixture mapping for each test."""
-    mk = MockKozaTransform(extra_fields={}, writer=MockKozaWriter(), mappings={})
-    mk.state = {"string_to_entrez": FIXTURE_STRING_TO_ENTREZ, "string_version": "v12.0"}
+    mk = MockKozaTransform(
+        extra_fields={},
+        writer=MockKozaWriter(),
+        mappings= FIXTURE_STRING_TO_ENTREZ
+    )
+    mk.state = {"string_version": "v12.5"}
     return mk
 
 
@@ -263,7 +281,7 @@ def test_transform_emits_functionally_associated_with_above_threshold(mock_koza,
     [{}, {"textmining": 800}, {"experiments": 800}, {"coexpression": 800}],
     ids=["combined-only", "textmining", "experiments", "coexpression"],
 )
-def test_transform_functionally_associated_with_kl_at(mock_koza: koza.KozaTransform, channel_scores: dict[str, int]) -> None:
+def test_transform_functionally_associated_with_kl_at(mock_koza: KozaTransform, channel_scores: dict[str, int]) -> None:
     """Functional KL/AT describes STRING's assertion regardless of its evidence channels."""
     result = transform_string_ppi(mock_koza, _full_row(H1, H2, combined_score=900, **channel_scores))
     assert result is not None and result.edges is not None
@@ -321,7 +339,7 @@ def test_transform_both_channels_fire(mock_koza):
     }
 
 
-def test_transform_conditional_edges_carry_correct_kl_at(mock_koza: koza.KozaTransform) -> None:
+def test_transform_conditional_edges_carry_correct_kl_at(mock_koza: KozaTransform) -> None:
     """Correcting functional KL/AT preserves the current conditional edge assignments."""
     result = transform_string_ppi(
         mock_koza,

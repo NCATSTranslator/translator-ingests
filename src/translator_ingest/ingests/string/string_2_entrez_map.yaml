@@ -16,10 +16,10 @@ reader:
 
   columns:
     - "string_id"
-    - "entrez_id"
+    - "entrez_ids"
 
 transform:
   key: "string_id"
 
   values:
-    - "entrez_id"
+    - "entrez_ids"
