@@ -51,25 +51,25 @@ def _full_row(
 FIXTURE_STRING_TO_ENTREZ: Mappings = {
     "string_2_entrez": {
         "9606.ENSP00000478725": {
-            "entrez_id": "NCBIGene:7157"
+            "entrez_ids": "NCBIGene:7157"
         },  # plausible TP53-like
         "9606.ENSP00000478289": {
-            "entrez_id": "NCBIGene:4193"
+            "entrez_ids": "NCBIGene:4193"
         },  # plausible MDM2-like
         "9606.ENSP00000481152": {
-            "entrez_id": "NCBIGene:1234,NCBIGene:5678"
+            "entrez_ids": "NCBIGene:1234,NCBIGene:5678"
         },  # multi-mapping example
         "10090.ENSMUSP00000000001": {
-            "entrez_id": "NCBIGene:11428"
+            "entrez_ids": "NCBIGene:11428"
         },
         "10090.ENSMUSP00000000002": {
-            "entrez_id": "NCBIGene:11429"
+            "entrez_ids": "NCBIGene:11429"
         },
         "10116.ENSRNOP00000000001": {
-            "entrez_id": "NCBIGene:24152"
+            "entrez_ids": "NCBIGene:24152"
         },
         "10116.ENSRNOP00000000002": {
-            "entrez_id": "NCBIGene:24153"
+            "entrez_ids": "NCBIGene:24153"
         },
         # NOTE: H3 ("9606.ENSP00000000001" used in some tests) deliberately absent
         # to exercise the no-mapping code path.
@@ -83,7 +83,7 @@ def mock_koza() -> KozaTransform:
     mk = MockKozaTransform(
         extra_fields={},
         writer=MockKozaWriter(),
-        mappings= FIXTURE_STRING_TO_ENTREZ
+        mappings=FIXTURE_STRING_TO_ENTREZ
     )
     mk.state = {"string_version": "v12.5"}
     return mk
