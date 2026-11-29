@@ -87,6 +87,9 @@ target_info:
           value_enumeration:
             - downregulated
             - upregulated
+        - property: biolink:causal_mechanism_qualifier
+          value_range:
+            - biolink:CausalMechanismQualifierEnum
         - property: biolink:species_context_qualifier
           value_description: NCBITaxon term to represent data in the SIGNOR TAX_ID column.
       knowledge_level:
