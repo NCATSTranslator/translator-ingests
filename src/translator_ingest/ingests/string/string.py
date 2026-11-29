@@ -128,14 +128,14 @@ def transform_string_ppi(
 
     subject_entrez_ids = koza_transform.lookup(
         name=subject_protein_id,
-        map_column="string_id",
+        map_column="entrez_id",
         map_name="string_2_entrez"
     )
     subject_equivalents = subject_entrez_ids.split(",") if subject_entrez_ids != subject_protein_id else None
 
     object_entrez_ids = koza_transform.lookup(
         name=object_protein_id,
-        map_column="string_id",
+        map_column="entrez_id",
         map_name="string_2_entrez"
     )
     object_equivalents = object_entrez_ids.split(",") if object_entrez_ids != object_protein_id else None
