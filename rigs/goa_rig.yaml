@@ -69,25 +69,25 @@ ingest_info:
 
   included_content:
     - file_name: "goa_human.gaf.gz"
-      included_records: "Records whose Taxon column exactly matches one of taxon:9606, taxon:10090, or taxon:10116; in practice this file contributes the NCBITaxon:9606 (human) records. No evidence-code or aspect filtering is applied; negated (NOT) annotations are retained and represented explicitly."
+      included_records: "Records whose Taxon column exactly matches one of taxon:9606, taxon:10090, or taxon:10116; in practice this file contributes the NCBITaxon:9606 (human) records. No evidence-code or aspect filtering is applied."
       fields_used: "DB, DB_Object_ID, DB_Object_Symbol, Qualifier, GO_ID, DB_Reference, Evidence_Code, Aspect, DB_Object_Name, DB_Object_Type, Taxon, Assigned_By"
     - file_name: "mgi.gaf.gz"
-      included_records: "Records matching the same shared taxon inclusion list; in practice this file contributes the NCBITaxon:10090 (mouse) records, as every row is taxon:10090. No evidence-code or aspect filtering is applied; negated (NOT) annotations are retained and represented explicitly."
+      included_records: "Records matching the same shared taxon inclusion list; in practice this file contributes the NCBITaxon:10090 (mouse) records, as every row is taxon:10090. No evidence-code or aspect filtering is applied."
       fields_used: "DB, DB_Object_ID, DB_Object_Symbol, Qualifier, GO_ID, DB_Reference, Evidence_Code, Aspect, DB_Object_Name, DB_Object_Type, Taxon, Assigned_By"
     - file_name: "rgd.gaf.gz"
-      included_records: "Records matching the same shared taxon inclusion list; in practice this file contributes the NCBITaxon:10116 (rat) records, as every row is taxon:10116. No evidence-code or aspect filtering is applied; negated (NOT) annotations are retained and represented explicitly."
+      included_records: "Records matching the same shared taxon inclusion list; in practice this file contributes the NCBITaxon:10116 (rat) records, as every row is taxon:10116. No evidence-code or aspect filtering is applied."
       fields_used: "DB, DB_Object_ID, DB_Object_Symbol, Qualifier, GO_ID, DB_Reference, Evidence_Code, Aspect, DB_Object_Name, DB_Object_Type, Taxon, Assigned_By"
 
   filtered_content:
     - file_name: "goa_human.gaf.gz"
-      filtered_records: "Rows whose Taxon column is not exactly taxon:9606, taxon:10090, or taxon:10116 are dropped by the Koza taxon filter. Because the filter is an exact match on the raw column, multi-organism rows such as 'taxon:9606|taxon:562' never match and are excluded (851 rows in the current release). DB_Reference values that are not PMIDs (e.g. GO_REF, ISBN, Reactome, and other non-PMID references) are dropped from the publications edge property. Records whose DB source is not recognized in the DB-to-Biolink-class mapping are skipped entirely."
-      rationale: "The ingest is scoped to human, mouse, and rat. Multi-organism annotations (typically host-pathogen interactions) are excluded because the edge would need a second taxon that the current model does not represent. Only PMIDs are retained as publications for citation quality/consistency; records from unmapped source databases cannot be reliably typed to a Biolink subject category."
+      filtered_records: "Rows whose Taxon column is not exactly taxon:9606, taxon:10090, or taxon:10116 are dropped by the Koza taxon filter. Because the filter is an exact match on the raw column, multi-organism rows such as 'taxon:9606|taxon:562' never match and are excluded (851 rows in the current release). DB_Reference values that are not PMIDs (e.g. GO_REF, ISBN, Reactome, and other non-PMID references) are dropped from the publications edge property. Records whose DB source is not recognized in the DB-to-Biolink-class mapping are skipped entirely. Negated annotations (Qualifier column containing NOT, e.g. 'NOT|enables') are dropped."
+      rationale: "The ingest is scoped to human, mouse, and rat. Multi-organism annotations (typically host-pathogen interactions) are excluded because the edge would need a second taxon that the current model does not represent. Only PMIDs are retained as publications for citation quality/consistency; records from unmapped source databases cannot be reliably typed to a Biolink subject category. Negated edge associations are not included as a matter of general policy within Translator at present."
     - file_name: "mgi.gaf.gz"
-      filtered_records: "The same shared taxon filter applies, but no rows are dropped by it: every row is taxon:10090. Non-PMID DB_Reference values are excluded from the publications property, and records from unrecognized DB sources are skipped."
-      rationale: "Only PMIDs are retained as publications; records from unmapped source databases cannot be reliably typed to a Biolink subject category."
+      filtered_records: "The same shared taxon filter applies, but no rows are dropped by it: every row is taxon:10090. Non-PMID DB_Reference values are excluded from the publications property, and records from unrecognized DB sources are skipped. Negated annotations (Qualifier column containing NOT, e.g. 'NOT|enables') are dropped."
+      rationale: "Only PMIDs are retained as publications; records from unmapped source databases cannot be reliably typed to a Biolink subject category. Negated edge associations are not included as a matter of general policy within Translator at present."
     - file_name: "rgd.gaf.gz"
-      filtered_records: "The same shared taxon filter applies, but no rows are dropped by it: every row is taxon:10116. Non-PMID DB_Reference values are excluded from the publications property, and records from unrecognized DB sources are skipped."
-      rationale: "Only PMIDs are retained as publications; records from unmapped source databases cannot be reliably typed to a Biolink subject category."
+      filtered_records: "The same shared taxon filter applies, but no rows are dropped by it: every row is taxon:10116. Non-PMID DB_Reference values are excluded from the publications property, and records from unrecognized DB sources are skipped. Negated annotations (Qualifier column containing NOT, e.g. 'NOT|enables') are dropped."
+      rationale: "Only PMIDs are retained as publications; records from unmapped source databases cannot be reliably typed to a Biolink subject category. Negated edge associations are not included as a matter of general policy within Translator at present."
 
   future_considerations:
     - category: edge_content
@@ -129,7 +129,6 @@ target_info:
         - infores:intact
         - infores:go-cam
       edge_properties:
-        - biolink:negated
         - biolink:has_evidence_of_type
         - biolink:publications
       ui_explanation: >-
@@ -174,7 +173,6 @@ target_info:
         - infores:intact
         - infores:go-cam
       edge_properties:
-        - biolink:negated
         - biolink:has_evidence_of_type
         - biolink:publications
       ui_explanation: >-
@@ -218,7 +216,6 @@ target_info:
         - infores:intact
         - infores:go-cam
       edge_properties:
-        - biolink:negated
         - biolink:has_evidence_of_type
         - biolink:publications
       ui_explanation: >-
@@ -268,7 +265,6 @@ target_info:
         - infores:intact
         - infores:go-cam
       edge_properties:
-        - biolink:negated
         - biolink:has_evidence_of_type
         - biolink:publications
       ui_explanation: >-
@@ -314,7 +310,6 @@ target_info:
         - infores:intact
         - infores:go-cam
       edge_properties:
-        - biolink:negated
         - biolink:has_evidence_of_type
         - biolink:publications
       ui_explanation: >-
@@ -358,7 +353,6 @@ target_info:
         - infores:intact
         - infores:go-cam
       edge_properties:
-        - biolink:negated
         - biolink:has_evidence_of_type
         - biolink:publications
       ui_explanation: >-
@@ -401,7 +395,6 @@ target_info:
         - infores:intact
         - infores:go-cam
       edge_properties:
-        - biolink:negated
         - biolink:has_evidence_of_type
         - biolink:publications
       ui_explanation: >-
@@ -445,7 +438,6 @@ target_info:
         - infores:intact
         - infores:go-cam
       edge_properties:
-        - biolink:negated
         - biolink:has_evidence_of_type
         - biolink:publications
       ui_explanation: >-
