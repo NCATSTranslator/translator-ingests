@@ -9,6 +9,10 @@ metadata:
   rights: 'https://string-db.org/cgi/access'
 
 transform:
+  # This file is updated offline using the string_2_entrez_map.py script
+  # inside the .../string/maps directory, using data from the STRING mapping file
+  # https://string-db.org/mapping_files/entrez/all_organisms.entrez_2_string.tsv
+  # which contains too much data for GitHub storage, from taxa unused in this ingest.
   mappings:
     - './string_2_entrez_map.yaml'
 
