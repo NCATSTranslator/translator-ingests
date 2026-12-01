@@ -12,56 +12,55 @@ transform:
   mappings:
     - './string_2_entrez_map.yaml'
 
-readers:
+reader:
   # STRING protein–protein interactions. The transform function lives in
   # string.py decorated with @koza.transform_record(tag="string_ppi").
   # (A STITCH protein–chemical sibling reader was developed alongside this
   # ingest but split out for a later effort — preserved on the stitch-ingest
   # branch. See CHANGELOG 2026-05-28.)
-  string_ppi:
-    format: "csv"
-    delimiter: " "
-    header_mode: 0
-    # One file per Translator-target taxon. Koza concatenates them under this
-    # tag; the transform identifies the taxon per-row from the STRING ID prefix.
-    # Uses the ``.full.`` variant (16 columns) so per-channel subscores drive
-    # per-channel predicate emission. See string.py CHANNEL_PREDICATES.
-    files:
-      - '9606.protein.links.full.txt.gz'
-      - '10090.protein.links.full.txt.gz'
-      - '10116.protein.links.full.txt.gz'
-    columns:
-      - protein1
-      - protein2
-      - neighborhood
-      - neighborhood_transferred
-      - fusion
-      - cooccurence
-      - homology
-      - coexpression
-      - coexpression_transferred
-      - experiments
-      - experiments_transferred
-      - database
-      - database_transferred
-      - textmining
-      - textmining_transferred
-      # Typed as int so the combined_score > 700 reader filter compares numerically
-      # (untyped CSV columns are strings, and '594' > 700 raises TypeError).
-      - combined_score: int
-    # Coarse efficiency PRE-FILTER only (Koza skips object construction for
-    # dropped rows). The CANONICAL filter strategy is in string.py using
-    # transform.channel_thresholds above; this reader gate just avoids building
-    # objects for rows that cannot possibly emit an edge.
-    #
-    # INVARIANT: this value must stay <= min(transform.channel_thresholds) so it
-    # never pre-drops a row whose channel would have fired. This is provably safe
-    # for any channel threshold >= 701: an EDA scan of all 3 taxa found
-    # combined_score >= (max channel score) - 1 for the native predicate channels
-    # (max gap = 1), so a row with channel > T has combined_score >= T. If you
-    # lower ANY channel_threshold to <= 700, lower this value to match.
-    filters:
-      - inclusion: 'include'
-        column: 'combined_score'
-        filter_code: 'gt'
-        value: 700
+  format: "csv"
+  delimiter: " "
+  header_mode: 0
+  # One file per Translator-target taxon. Koza concatenates them under this
+  # tag; the transform identifies the taxon per-row from the STRING ID prefix.
+  # Uses the ``.full.`` variant (16 columns) so per-channel subscores drive
+  # per-channel predicate emission. See string.py CHANNEL_PREDICATES.
+  files:
+    - '9606.protein.links.full.txt.gz'
+    - '10090.protein.links.full.txt.gz'
+    - '10116.protein.links.full.txt.gz'
+  columns:
+    - protein1
+    - protein2
+    - neighborhood
+    - neighborhood_transferred
+    - fusion
+    - cooccurence
+    - homology
+    - coexpression
+    - coexpression_transferred
+    - experiments
+    - experiments_transferred
+    - database
+    - database_transferred
+    - textmining
+    - textmining_transferred
+    # Typed as int so the combined_score > 700 reader filter compares numerically
+    # (untyped CSV columns are strings, and '594' > 700 raises TypeError).
+    - combined_score: int
+  # Coarse efficiency PRE-FILTER only (Koza skips object construction for
+  # dropped rows). The CANONICAL filter strategy is in string.py using
+  # transform.channel_thresholds above; this reader gate just avoids building
+  # objects for rows that cannot possibly emit an edge.
+  #
+  # INVARIANT: this value must stay <= min(transform.channel_thresholds) so it
+  # never pre-drops a row whose channel would have fired. This is provably safe
+  # for any channel threshold >= 701: an EDA scan of all 3 taxa found
+  # combined_score >= (max channel score) - 1 for the native predicate channels
+  # (max gap = 1), so a row with channel > T has combined_score >= T. If you
+  # lower ANY channel_threshold to <= 700, lower this value to match.
+  filters:
+    - inclusion: 'include'
+      column: 'combined_score'
+      filter_code: 'gt'
+      value: 700

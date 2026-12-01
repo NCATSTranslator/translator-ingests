@@ -64,14 +64,14 @@ def get_latest_version() -> str:
     return f"v{response.json()[0]['string_version']}"
 
 
-@koza.on_data_begin(tag="string_ppi")
+@koza.on_data_begin()
 def on_data_begin_string_ppi(koza_transform: koza.KozaTransform) -> None:
     assert koza_transform.input_files_dir is not None, "Koza Transform 'input_files_dir' variable cannot be null!"
     # Source record URLs point at the STRING release that was downloaded, not a pinned one.
     koza_transform.state["string_version"] = string_version_from_source_dir(koza_transform.input_files_dir)
 
 
-@koza.transform_record(tag="string_ppi")
+@koza.transform_record()
 def transform_string_ppi(
     koza_transform: koza.KozaTransform, record: dict[str, Any]
 ) -> KnowledgeGraph | None:
