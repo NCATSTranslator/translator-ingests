@@ -596,14 +596,14 @@ def get_cellular_locations(
         koza_transform: koza.KozaTransform,
         el,
         metabolite_id
-) -> list[tuple[CellularComponent, Association]]:
+) -> list[tuple[CellularComponent, ChemicalEntityToAnatomicalEntityAssociation]]:
     """
     This method creates edges associating HMDB-reported locations of metabolites.
 
     :param koza_transform: The koza transform context
     :param el: the root of this XML fragment
     :param metabolite_id: the metabolite id (edge subject)
-    :return: list[tuple[CellularComponent, Association]]
+    :return: list[tuple[CellularComponent, ChemicalEntityToAnatomicalEntityAssociation]]
     """
     cellular_locations_list: list[tuple[CellularComponent, ChemicalEntityToAnatomicalEntityAssociation]] = []
 
@@ -646,14 +646,14 @@ def get_tissue_locations(
         koza_transform: koza.KozaTransform,
         el,
         metabolite_id
-) -> list[tuple[GrossAnatomicalStructure, Association]]:
+) -> list[tuple[GrossAnatomicalStructure, ChemicalEntityToAnatomicalEntityAssociation]]:
     """
     This method creates edges associating HMDB-reported tissue locations of metabolites.
 
     :param koza_transform: The koza transform context
     :param el: the root of this XML fragment
     :param metabolite_id: the metabolite id (edge subject)
-    :return: list[tuple[GrossAnatomicalStructure, Association]]
+    :return: list[tuple[GrossAnatomicalStructure, ChemicalEntityToAnatomicalEntityAssociation]]
     """
     tissue_locations_list: list[tuple[GrossAnatomicalStructure, ChemicalEntityToAnatomicalEntityAssociation]] = []
 
