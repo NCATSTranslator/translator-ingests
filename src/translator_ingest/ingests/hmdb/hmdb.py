@@ -138,7 +138,7 @@ def transform_hmdb_ingest(
                             
                             nodes: list[NamedThing] = []
                             edges: list[Association] = []
-                            def _collect(items: list[tuple[NamedThing, Association]]):
+                            def _collect(items: list[tuple]):
                                 nodes.extend([entry[0] for entry in items])
                                 edges.extend([entry[1] for entry in items])
 
