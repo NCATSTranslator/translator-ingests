@@ -1,4 +1,4 @@
-name: "string_2_entrez"
+name: "string-2-entrez"
 
 metadata:
   description: >-
@@ -12,7 +12,7 @@ reader:
   files:
     - './maps/string_2_entrez.tsv'
 
-  header_mode: "infer"
+  header_mode: "none"
 
   columns:
     - "string_id"

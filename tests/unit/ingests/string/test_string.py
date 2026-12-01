@@ -49,7 +49,7 @@ def _full_row(
 
 # Fixture mapping for tests: covers the canonical pairs used in the transform tests below. 
 FIXTURE_STRING_TO_ENTREZ: Mappings = {
-    "string_2_entrez": {
+    "string-2-entrez": {
         "9606.ENSP00000478725": {
             "entrez_ids": "NCBIGene:7157"
         },  # plausible TP53-like

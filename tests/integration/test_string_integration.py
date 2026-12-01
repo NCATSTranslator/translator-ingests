@@ -262,7 +262,7 @@ def test_ppi_source_urls_identify_the_input_pair(koza_output):
         source = next(source for source in edge["sources"] if source["resource_id"] == "infores:string")
         assert len(source["source_record_urls"]) == 1
         parsed = urlsplit(source["source_record_urls"][0])
-        assert parsed.netloc == "version-12-0.string-db.org"
+        assert parsed.netloc == "version-12-5.string-db.org"
         assert parsed.path == "/cgi/network"
         query = parse_qs(parsed.query)
         pair = original_pairs[tuple(sorted((edge["subject"], edge["object"])))]
