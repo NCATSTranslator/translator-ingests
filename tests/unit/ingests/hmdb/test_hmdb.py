@@ -4,7 +4,7 @@ from pathlib import Path
 from biolink_model.datamodel.pydanticmodel_v2 import KnowledgeLevelEnum, AgentTypeEnum
 
 import koza
-from koza.utils.exceptions import MapItemException
+
 from koza.transform import Mappings
 from koza.io.writer.writer import KozaWriter
 
