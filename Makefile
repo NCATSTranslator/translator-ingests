@@ -30,7 +30,8 @@ endif
 # (truncation can leave a substring that looks like a misspelling of a longer word),
 # (3) acronyms and external vocabulary tokens in analysis cells add more noise.
 # Prefer spell-checking .py, .yaml, and prose docs instead.
-CODESPELL_SKIP := ./data/*,**/site-packages,**/*.ipynb
+# (4) Misspelling in  Koza maps in entry text fields in csv or tsv files are skipped.
+CODESPELL_SKIP := ./data/*,**/site-packages,**/*.ipynb,**/maps/*.*sv
 
 # Include additional makefiles
 include rig.Makefile
