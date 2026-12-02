@@ -1,0 +1,25 @@
+name: "string-2-entrez"
+
+metadata:
+  description: >-
+    Mapping file for lookup of Entrez identifiers associated with
+    STRING proteins, derived from a taxonomically filtered subset
+    of the huge legacy STRING file "all_organisms.entrez_2_string.tsv"
+
+reader:
+  format: "csv"  # actually, 'tsv'
+
+  files:
+    - './maps/string_2_entrez.tsv'
+
+  header_mode: "none"
+
+  columns:
+    - "string_id"
+    - "entrez_ids"
+
+transform:
+  key: "string_id"
+
+  values:
+    - "entrez_ids"
