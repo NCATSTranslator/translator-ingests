@@ -1,4 +1,7 @@
+import doctest
 import tempfile
+from collections import Counter
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
 import polars as pl
@@ -26,6 +29,7 @@ from biolink_model.datamodel.pydanticmodel_v2 import (
 from koza.runner import KozaRunner, KozaTransformHooks
 
 from tests.unit.ingests import MockKozaWriter
+from translator_ingest.ingests.semmeddb import text_locations as text_locations_module
 from translator_ingest.ingests.semmeddb.semmeddb import (
     MAX_PUBLICATIONS_PER_EDGE,
     VERDICT_ARTIFACT_COLUMNS,
@@ -38,6 +42,12 @@ from translator_ingest.ingests.semmeddb.semmeddb import (
     on_begin_filter_edges,
     on_end_filter_edges,
     transform_semmeddb_edge,
+)
+from translator_ingest.ingests.semmeddb.text_locations import (
+    TEXT_LOCATION_ARTIFACT_FILENAME,
+    TEXT_SPAN_COLUMNS,
+    TextSpans,
+    evidence_fingerprint,
 )
 
 FOUR_PUBS = ["PMID:11111111", "PMID:22222222", "PMID:33333333", "PMID:44444444"]
@@ -68,11 +78,46 @@ def _write_verdict_artifact(directory: Path, verdicts: list[dict[str, str]]) -> 
     pl.DataFrame(verdicts, schema=VERDICT_SCHEMA).write_parquet(directory / VERDICT_ARTIFACT_FILENAME)
 
 
+# Column types of the published text-location parquet.
+TEXT_LOCATION_SCHEMA: dict[str, pl.DataType] = {
+    "kg2_id": pl.String(),
+    "evidence_fingerprint": pl.UInt64(),
+    **{column: pl.Int32() for column in TEXT_SPAN_COLUMNS},
+}
+TextLocationRow = dict[str, str | int]
+
+# kg2_ids entries as KG2 writes them, in the artifact's sort order. Records use BASE_KG2_ID.
+BEFORE_KG2_ID = "CHEBI:15365---SEMMEDDB:prevents---None---None---None---MONDO:0005148---SEMMEDDB:"
+BASE_KG2_ID = "CHEBI:15365---SEMMEDDB:treats---None---None---None---MONDO:0005148---SEMMEDDB:"
+AFTER_KG2_ID = "UMLS:C0004057---SEMMEDDB:treats---None---None---None---MONDO:0005148---SEMMEDDB:"
+# "Aspirin" is [0, 7] and "diabetes" is [15, 23]: 0-based, end exclusive.
+EVIDENCE = {"sentence": "Aspirin treats diabetes in adults.", "subject score": "1000", "object score": "888"}
+SPANS = TextSpans(subject_start=0, subject_end=7, object_start=15, object_end=23)
+LOCATED = ([SPANS.subject_start, SPANS.subject_end], [SPANS.object_start, SPANS.object_end])
+NOT_LOCATED = (None, None)
+
+
+def _location(pmid: str, kg2_id: str = BASE_KG2_ID) -> TextLocationRow:
+    """Return the text-location row that gives SPANS to a PMID's EVIDENCE under a kg2_id."""
+    return {
+        "kg2_id": kg2_id,
+        "evidence_fingerprint": evidence_fingerprint(pmid, EVIDENCE),
+        **dict(zip(TEXT_SPAN_COLUMNS, SPANS)),
+    }
+
+
+def _write_text_location_artifact(directory: Path, locations: list[TextLocationRow]) -> None:
+    """Write the text-location parquet the transform loads, sorted by kg2_id like the real one."""
+    frame = pl.DataFrame(locations, schema=TEXT_LOCATION_SCHEMA).sort("kg2_id")
+    frame.write_parquet(directory / TEXT_LOCATION_ARTIFACT_FILENAME)
+
+
 def _create_test_runner(
     record: dict,
     verdicts: list[dict[str, str]] | None = None,
     check_coverage: bool = False,
     write_artifact: bool = True,
+    text_locations: list[TextLocationRow] | None = None,
 ) -> list:
     """Run a single record through the transform and return emitted entities.
 
@@ -80,7 +125,8 @@ def _create_test_runner(
     an artifact; with no ``verdicts`` it is empty, meaning no publication is rejected. The
     on_data_end hook, which enforces the coverage guard, only runs when ``check_coverage`` is set.
     ``write_artifact`` is set to False to run without an artifact at all, which is what an
-    unfiltered run does.
+    unfiltered run does. The text-location artifact is always written, empty unless
+    ``text_locations`` is given, because the transform loads it in every mode.
     """
     writer = MockKozaWriter()
     hooks = KozaTransformHooks(
@@ -91,6 +137,7 @@ def _create_test_runner(
     with tempfile.TemporaryDirectory() as input_files_dir:
         if write_artifact:
             _write_verdict_artifact(Path(input_files_dir), verdicts or [])
+        _write_text_location_artifact(Path(input_files_dir), text_locations or [])
         runner = KozaRunner(
             data=[record],
             writer=writer,
@@ -462,7 +509,7 @@ def test_extract_supporting_studies():
             "object score": "850",
         },
     }
-    result = _extract_supporting_studies(publications_info)
+    result = _extract_supporting_studies(publications_info, {}, Counter())
     assert result is not None
     assert len(result) == 1
 
@@ -483,8 +530,8 @@ def test_extract_supporting_studies():
 
 def test_extract_supporting_studies_empty():
     """_extract_supporting_studies returns None for empty/None input."""
-    assert _extract_supporting_studies({}) is None
-    assert _extract_supporting_studies(None) is None
+    assert _extract_supporting_studies({}, {}, Counter()) is None
+    assert _extract_supporting_studies(None, {}, Counter()) is None
 
 
 def test_edge_with_publications_info():
@@ -647,20 +694,103 @@ def test_coverage_guard_passes_when_the_edge_is_covered():
     assert association.publications == FOUR_PUBS
 
 
-def test_missing_verdict_artifact_raises():
-    """The transform cannot run without the artifact; failing fast beats filtering nothing."""
-    writer = MockKozaWriter()
-    with tempfile.TemporaryDirectory() as input_files_dir:
-        runner = KozaRunner(
-            data=[_base_record()],
-            writer=writer,
-            hooks=KozaTransformHooks(
-                on_data_begin=[on_begin_filter_edges], transform_record=[transform_semmeddb_edge]
-            ),
-            input_files_dir=Path(input_files_dir),
+@pytest.mark.parametrize("missing", [VERDICT_ARTIFACT_FILENAME, TEXT_LOCATION_ARTIFACT_FILENAME])
+def test_missing_artifact_raises(tmp_path: Path, missing: str) -> None:
+    """The transform cannot run without either artifact. Failing fast beats filtering or locating nothing."""
+    _write_verdict_artifact(tmp_path, [])
+    _write_text_location_artifact(tmp_path, [])
+    (tmp_path / missing).unlink()
+    runner = KozaRunner(
+        data=[_base_record()],
+        writer=MockKozaWriter(),
+        hooks=KozaTransformHooks(on_data_begin=[on_begin_filter_edges], transform_record=[transform_semmeddb_edge]),
+        input_files_dir=tmp_path,
+    )
+    with pytest.raises(FileNotFoundError, match=missing):
+        runner.run()
+
+
+# ---------------------------------------------------------------------------
+# Text locations
+# ---------------------------------------------------------------------------
+
+def _located_record(**overrides: object) -> dict:
+    """Return _base_record with kg2_ids [BASE_KG2_ID] and EVIDENCE as every publication's evidence."""
+    located = {"kg2_ids": [BASE_KG2_ID], "publications_info": {pmid: dict(EVIDENCE) for pmid in FOUR_PUBS}}
+    return _base_record(**{**located, **overrides})
+
+
+def _locations_by_pmid(entities: list) -> dict[str, tuple[list[int] | None, list[int] | None]]:
+    """Return the (subject, object) location in text of each emitted study result, keyed by PMID."""
+    association = next(e for e in entities if isinstance(e, Association))
+    study = next(iter(association.has_supporting_studies.values()))
+    return {r.xref[0]: (r.subject_location_in_text, r.object_location_in_text) for r in study.has_study_results}
+
+
+def test_text_locations_attach_from_the_row_of_the_records_kg2_id_and_pmid() -> None:
+    """Each study result gets the spans of its own (kg2_id, PMID evidence) row, and only that row.
+
+    The rows of the last two PMIDs sit under the kg2_ids sorted right before and after BASE_KG2_ID,
+    so a lookup that ignored the kg2_id or the PMID, or a loader that sliced past a kg2_id's own
+    rows, would locate them too.
+    """
+    text_locations = [_location(pmid) for pmid in FOUR_PUBS[:2]]
+    text_locations += [_location(FOUR_PUBS[2], BEFORE_KG2_ID), _location(FOUR_PUBS[3], AFTER_KG2_ID)]
+
+    entities = _create_test_runner(_located_record(), text_locations=text_locations)
+
+    assert _locations_by_pmid(entities) == {
+        FOUR_PUBS[0]: LOCATED,
+        FOUR_PUBS[1]: LOCATED,
+        FOUR_PUBS[2]: NOT_LOCATED,
+        FOUR_PUBS[3]: NOT_LOCATED,
+    }
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"publications_info": {p: {**EVIDENCE, "sentence": "Aspirin treats diabetes in rats."} for p in FOUR_PUBS}},
+        {"publications_info": {p: {**EVIDENCE, "subject score": "900"} for p in FOUR_PUBS}},
+    ],
+    ids=["another sentence", "other scores"],
+)
+def test_study_result_without_an_exact_match_gets_no_location(overrides: dict[str, object]) -> None:
+    """A row only fits the exact sentence and scores it was found for, so a stale row attaches nothing."""
+    text_locations = [_location(pmid) for pmid in FOUR_PUBS]
+
+    entities = _create_test_runner(_located_record(**overrides), text_locations=text_locations)
+
+    assert _locations_by_pmid(entities) == dict.fromkeys(FOUR_PUBS, NOT_LOCATED)
+
+
+@pytest.mark.parametrize(
+    "located_pmids,expectation",
+    [
+        (FOUR_PUBS, nullcontext()),
+        (FOUR_PUBS[:3], pytest.raises(RuntimeError, match="only 3 of 4 emitted TextMiningStudyResults")),
+    ],
+    ids=["all located", "3 of 4 located"],
+)
+def test_text_location_coverage_guard(located_pmids: list[str], expectation: AbstractContextManager[object]) -> None:
+    """A run fails when fewer than MIN_TEXT_LOCATION_COVERAGE of its study results got a location."""
+    with expectation:
+        _create_test_runner(
+            _located_record(),
+            verdicts=[_verdict(FOUR_PUBS[0], "yes")],
+            text_locations=[_location(pmid) for pmid in located_pmids],
+            check_coverage=True,
         )
-        with pytest.raises(FileNotFoundError, match=VERDICT_ARTIFACT_FILENAME):
-            runner.run()
+
+
+def test_text_locations_doctests_pass() -> None:
+    """Run the text_locations doctests, which pin the evidence_fingerprint output the artifact is keyed by.
+
+    ``make test`` only collects ``tests/``, so CI runs these doctests through this test alone.
+    """
+    results = doctest.testmod(text_locations_module)
+    assert results.failed == 0
+    assert results.attempted > 0
 
 
 # ---------------------------------------------------------------------------
@@ -715,6 +845,7 @@ def test_uncapped_mode_skips_capping(monkeypatch: pytest.MonkeyPatch):
     writer = MockKozaWriter()
     with tempfile.TemporaryDirectory() as input_files_dir:
         _write_verdict_artifact(Path(input_files_dir), [])
+        _write_text_location_artifact(Path(input_files_dir), [])
         runner = KozaRunner(
             data=[_base_record(publications=pubs)],
             writer=writer,
