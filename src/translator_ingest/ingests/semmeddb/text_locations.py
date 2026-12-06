@@ -17,7 +17,6 @@ from typing import NamedTuple
 import polars as pl
 
 TEXT_LOCATION_ARTIFACT_FILENAME = "semmeddb_text_locations_raw_keyed.parquet"
-TEXT_SPAN_COLUMNS = ["subject_start", "subject_end", "object_start", "object_end"]
 
 # The publications_info fields KG2 copied from the SemMedDB predication it kept for a PMID.
 EVIDENCE_FIELDS = ("sentence", "subject score", "object score")
@@ -33,8 +32,9 @@ def evidence_fingerprint(pmid: str, publication_info: Mapping[str, object]) -> i
     >>> info = {"sentence": "Aspirin treats diabetes in adults.", "subject score": "1000", "object score": "790"}
     >>> evidence_fingerprint("PMID:24096582", info)
     1145651608178317754
-    >>> evidence_fingerprint("PMID:24096582", {**info, "object score": "1000"}) == 1145651608178317754
-    False
+    >>> rescored = {**info, "object score": "1000"}
+    >>> evidence_fingerprint("PMID:24096582", rescored) != evidence_fingerprint("PMID:24096582", info)
+    True
     """
     # This encoding is part of the uploaded parquet's key, so it must not change.
     values = (publication_info.get(field) for field in EVIDENCE_FIELDS)
@@ -53,6 +53,10 @@ class TextSpans(NamedTuple):
     object_end: int
 
 
+# The parquet's span columns, in the order TextSpans takes them.
+TEXT_SPAN_COLUMNS = list(TextSpans._fields)
+
+
 @dataclass(frozen=True)
 class TextLocationIndex:
     """Text locations of every kg2_id in the artifact.
@@ -68,7 +72,8 @@ class TextLocationIndex:
     def spans_for(self, kg2_id: str) -> dict[int, TextSpans]:
         """Return the spans of each evidence of the kg2_id, keyed by evidence fingerprint.
 
-        >>> rows = pl.DataFrame([(17, 0, 7, 15, 23)], schema=["evidence_fingerprint", *TEXT_SPAN_COLUMNS], orient="row")
+        >>> columns = ["evidence_fingerprint", *TEXT_SPAN_COLUMNS]
+        >>> rows = pl.DataFrame([(17, 0, 7, 15, 23)], schema=columns, orient="row")
         >>> index = TextLocationIndex(rows=rows, row_slices={"kg2_id_a": (0, 1)})
         >>> index.spans_for("kg2_id_a")
         {17: TextSpans(subject_start=0, subject_end=7, object_start=15, object_end=23)}

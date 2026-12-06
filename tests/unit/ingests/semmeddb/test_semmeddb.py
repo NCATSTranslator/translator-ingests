@@ -45,8 +45,6 @@ from translator_ingest.ingests.semmeddb.semmeddb import (
 )
 from translator_ingest.ingests.semmeddb.text_locations import (
     TEXT_LOCATION_ARTIFACT_FILENAME,
-    TEXT_SPAN_COLUMNS,
-    TextSpans,
     evidence_fingerprint,
 )
 
@@ -78,11 +76,14 @@ def _write_verdict_artifact(directory: Path, verdicts: list[dict[str, str]]) -> 
     pl.DataFrame(verdicts, schema=VERDICT_SCHEMA).write_parquet(directory / VERDICT_ARTIFACT_FILENAME)
 
 
-# Column types of the published text-location parquet.
+# Columns of the published text-location parquet, written out so the tests pin its layout.
 TEXT_LOCATION_SCHEMA: dict[str, pl.DataType] = {
     "kg2_id": pl.String(),
     "evidence_fingerprint": pl.UInt64(),
-    **{column: pl.Int32() for column in TEXT_SPAN_COLUMNS},
+    "subject_start": pl.Int32(),
+    "subject_end": pl.Int32(),
+    "object_start": pl.Int32(),
+    "object_end": pl.Int32(),
 }
 TextLocationRow = dict[str, str | int]
 
@@ -90,19 +91,23 @@ TextLocationRow = dict[str, str | int]
 BEFORE_KG2_ID = "CHEBI:15365---SEMMEDDB:prevents---None---None---None---MONDO:0005148---SEMMEDDB:"
 BASE_KG2_ID = "CHEBI:15365---SEMMEDDB:treats---None---None---None---MONDO:0005148---SEMMEDDB:"
 AFTER_KG2_ID = "UMLS:C0004057---SEMMEDDB:treats---None---None---None---MONDO:0005148---SEMMEDDB:"
-# "Aspirin" is [0, 7] and "diabetes" is [15, 23]: 0-based, end exclusive.
 EVIDENCE = {"sentence": "Aspirin treats diabetes in adults.", "subject score": "1000", "object score": "888"}
-SPANS = TextSpans(subject_start=0, subject_end=7, object_start=15, object_end=23)
-LOCATED = ([SPANS.subject_start, SPANS.subject_end], [SPANS.object_start, SPANS.object_end])
+# The (subject, object) location of each PMID's EVIDENCE. Each PMID gets its own, so a row that
+# lands on the wrong evidence shows up.
+SPANS_BY_PMID = {pmid: ([n, n + 7], [n + 15, n + 23]) for n, pmid in enumerate(FOUR_PUBS)}
 NOT_LOCATED = (None, None)
 
 
-def _location(pmid: str, kg2_id: str = BASE_KG2_ID) -> TextLocationRow:
-    """Return the text-location row that gives SPANS to a PMID's EVIDENCE under a kg2_id."""
+def _location_row(pmid: str, kg2_id: str = BASE_KG2_ID) -> TextLocationRow:
+    """Return the text-location row that gives a PMID's EVIDENCE its SPANS_BY_PMID spans under a kg2_id."""
+    (subject_start, subject_end), (object_start, object_end) = SPANS_BY_PMID[pmid]
     return {
         "kg2_id": kg2_id,
         "evidence_fingerprint": evidence_fingerprint(pmid, EVIDENCE),
-        **dict(zip(TEXT_SPAN_COLUMNS, SPANS)),
+        "subject_start": subject_start,
+        "subject_end": subject_end,
+        "object_start": object_start,
+        "object_end": object_end,
     }
 
 
@@ -717,7 +722,7 @@ def test_missing_artifact_raises(tmp_path: Path, missing: str) -> None:
 def _located_record(**overrides: object) -> dict:
     """Return _base_record with kg2_ids [BASE_KG2_ID] and EVIDENCE as every publication's evidence."""
     located = {"kg2_ids": [BASE_KG2_ID], "publications_info": {pmid: dict(EVIDENCE) for pmid in FOUR_PUBS}}
-    return _base_record(**{**located, **overrides})
+    return _base_record(**(located | overrides))
 
 
 def _locations_by_pmid(entities: list) -> dict[str, tuple[list[int] | None, list[int] | None]]:
@@ -734,14 +739,14 @@ def test_text_locations_attach_from_the_row_of_the_records_kg2_id_and_pmid() -> 
     so a lookup that ignored the kg2_id or the PMID, or a loader that sliced past a kg2_id's own
     rows, would locate them too.
     """
-    text_locations = [_location(pmid) for pmid in FOUR_PUBS[:2]]
-    text_locations += [_location(FOUR_PUBS[2], BEFORE_KG2_ID), _location(FOUR_PUBS[3], AFTER_KG2_ID)]
+    text_locations = [_location_row(pmid) for pmid in FOUR_PUBS[:2]]
+    text_locations += [_location_row(FOUR_PUBS[2], BEFORE_KG2_ID), _location_row(FOUR_PUBS[3], AFTER_KG2_ID)]
 
     entities = _create_test_runner(_located_record(), text_locations=text_locations)
 
     assert _locations_by_pmid(entities) == {
-        FOUR_PUBS[0]: LOCATED,
-        FOUR_PUBS[1]: LOCATED,
+        FOUR_PUBS[0]: SPANS_BY_PMID[FOUR_PUBS[0]],
+        FOUR_PUBS[1]: SPANS_BY_PMID[FOUR_PUBS[1]],
         FOUR_PUBS[2]: NOT_LOCATED,
         FOUR_PUBS[3]: NOT_LOCATED,
     }
@@ -757,7 +762,7 @@ def test_text_locations_attach_from_the_row_of_the_records_kg2_id_and_pmid() -> 
 )
 def test_study_result_without_an_exact_match_gets_no_location(overrides: dict[str, object]) -> None:
     """A row only fits the exact sentence and scores it was found for, so a stale row attaches nothing."""
-    text_locations = [_location(pmid) for pmid in FOUR_PUBS]
+    text_locations = [_location_row(pmid) for pmid in FOUR_PUBS]
 
     entities = _create_test_runner(_located_record(**overrides), text_locations=text_locations)
 
@@ -778,7 +783,7 @@ def test_text_location_coverage_guard(located_pmids: list[str], expectation: Abs
         _create_test_runner(
             _located_record(),
             verdicts=[_verdict(FOUR_PUBS[0], "yes")],
-            text_locations=[_location(pmid) for pmid in located_pmids],
+            text_locations=[_location_row(pmid) for pmid in located_pmids],
             check_coverage=True,
         )
 

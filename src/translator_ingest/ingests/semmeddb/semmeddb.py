@@ -60,6 +60,7 @@ from translator_ingest.util.transform_utils import entity_id
 from translator_ingest.util.biolink import INFORES_SEMMEDDB
 from translator_ingest.ingests.semmeddb.text_locations import (
     TEXT_LOCATION_ARTIFACT_FILENAME,
+    TextLocationIndex,
     TextSpans,
     evidence_fingerprint,
     load_text_locations,
@@ -354,13 +355,13 @@ def _filter_publications(
 
 def _extract_supporting_studies(
     publications_info: dict[str, dict[str, str]],
-    text_spans: dict[int, TextSpans],
+    spans_by_fingerprint: dict[int, TextSpans],
     state: dict[str, Any],
 ) -> dict[str, Study] | None:
     """Extract supporting text from publications_info and create Study objects.
 
     ``publications_info`` maps PMIDs to dicts with keys like ``sentence``,
-    ``publication date``, ``subject score``, and ``object score``. ``text_spans`` maps an
+    ``publication date``, ``subject score``, and ``object score``. ``spans_by_fingerprint`` maps an
     ``evidence_fingerprint`` to the subject and object spans in that evidence's sentence.
     """
     if not publications_info:
@@ -381,7 +382,7 @@ def _extract_supporting_studies(
         if pmid:
             tm_result.xref = [pmid]
 
-        spans = text_spans.get(evidence_fingerprint(pmid, info))
+        spans = spans_by_fingerprint.get(evidence_fingerprint(pmid, info))
         if spans is not None:
             tm_result.subject_location_in_text = [spans.subject_start, spans.subject_end]
             tm_result.object_location_in_text = [spans.object_start, spans.object_end]
@@ -738,8 +739,9 @@ def transform_semmeddb_edge(
 
     # The artifact is keyed by the record's kg2_id; every kg2.10.3 record carries exactly one.
     kg2_ids: list[str] = record.get("kg2_ids", [])
-    text_spans = koza.state["text_location_index"].spans_for(kg2_ids[0]) if len(kg2_ids) == 1 else {}
-    supporting_studies = _extract_supporting_studies(publications_info, text_spans, koza.state)
+    text_location_index: TextLocationIndex = koza.state["text_location_index"]
+    spans_by_fingerprint = text_location_index.spans_for(kg2_ids[0]) if len(kg2_ids) == 1 else {}
+    supporting_studies = _extract_supporting_studies(publications_info, spans_by_fingerprint, koza.state)
     if supporting_studies:
         association.has_supporting_studies = supporting_studies
 
