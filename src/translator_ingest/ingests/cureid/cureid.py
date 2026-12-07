@@ -1,5 +1,4 @@
 import json
-import re
 from enum import Enum
 from typing import Any, Iterable, Mapping
 
@@ -10,7 +9,7 @@ from biolink_model.datamodel.pydanticmodel_v2 import (
     AgentTypeEnum,
     Association,
     ChemicalEntity,
-    ChemicalEntityToDiseaseOrPhenotypicFeatureAssociation,
+    ChemicalOrDrugOrTreatmentToDiseaseOrPhenotypicFeatureAssociation,
     ChemicalOrDrugOrTreatmentAdverseEventAssociation,
     Disease,
     DiseaseToPhenotypicFeatureAssociation,
@@ -24,6 +23,7 @@ from biolink_model.datamodel.pydanticmodel_v2 import (
     ResourceRoleEnum,
     RetrievalSource,
     SequenceVariant,
+    TreatmentOutcomeEnum,
     VariantToDiseaseAssociation,
 )
 from koza.model.graphs import KnowledgeGraph
@@ -31,8 +31,14 @@ from translator_ingest.util.biolink import INFORES_CUREID
 from translator_ingest.util.transform_utils import entity_id
 
 CUREID_RELEASE_METADATA_URL = 'https://opendata.ncats.nih.gov/public/cureid/rasopathies_translator_version_info.jsonl'
-CUREID_TREATMENT_OUTCOME_ATTRIBUTE_PREFIX = "CUREID:treatment_outcome_"
 NOT_REPORTED = "Not reported"
+
+CUREID_TREATMENT_OUTCOME_MAP: dict[str, TreatmentOutcomeEnum] = {
+    "Patient fully recovered": TreatmentOutcomeEnum.fully_recovered,
+    "Patient improved": TreatmentOutcomeEnum.improved,
+    "Patient’s condition was unchanged": TreatmentOutcomeEnum.unchanged,
+    "Patient died": TreatmentOutcomeEnum.died,
+}
 
 CUREID_OBSERVATION_EDGE_PARAMS: dict[str, Any] = {
     "primary_knowledge_source": INFORES_CUREID,
@@ -180,36 +186,21 @@ def _get_cureid_supporting_text(record: dict[str, Any]) -> list[str]:
     )
 
 
-def _get_cureid_treatment_outcomes(record: dict[str, Any]) -> list[str]:
-    """Return unique treatment outcome values from an aggregate JSONL record."""
-    return _unique_present_values(
+def _get_cureid_treatment_outcomes(record: dict[str, Any]) -> list[TreatmentOutcomeEnum]:
+    """Map unique source outcomes to Biolink treatment outcome values.
+
+    >>> _get_cureid_treatment_outcomes({"evidence": [
+    ...     {"treatment_response": {"outcome": "Patient improved"}},
+    ...     {"treatment_response": {"outcome": "Patient improved"}},
+    ...     {"treatment_response": {"outcome": "Patient died"}},
+    ... ]})
+    [<TreatmentOutcomeEnum.improved: 'improved'>, <TreatmentOutcomeEnum.died: 'died'>]
+    """
+    source_outcomes = _unique_present_values(
         evidence.get("treatment_response", {}).get("outcome")
         for evidence in record.get("evidence", [])
     )
-
-
-def _get_cureid_treatment_outcome_attribute_ids(record: dict[str, Any]) -> list[str]:
-    """Return local treatment outcome attribute IDs for interim Biolink-compatible output.
-
-    >>> _get_cureid_treatment_outcome_attribute_ids({"evidence": [
-    ...     {"treatment_response": {"outcome": "Patient improved"}},
-    ... ]})
-    ['CUREID:treatment_outcome_patient_improved']
-    """
-    return [
-        f"{CUREID_TREATMENT_OUTCOME_ATTRIBUTE_PREFIX}{re.sub(r'[^a-z0-9]+', '_', outcome.lower()).strip('_')}"
-        for outcome in _get_cureid_treatment_outcomes(record)
-    ]
-
-
-def _get_cureid_treatment_supporting_text_with_outcomes(record: dict[str, Any]) -> list[str]:
-    """Return source finding values and labeled treatment outcomes for supporting text."""
-    return _unique_present_values(
-        [
-            *_get_cureid_supporting_text(record),
-            *(f"treatment_outcome: {outcome}" for outcome in _get_cureid_treatment_outcomes(record)),
-        ]
-    )
+    return [CUREID_TREATMENT_OUTCOME_MAP[outcome] for outcome in source_outcomes]
 
 
 def _get_cureid_adverse_event_outcomes(record: dict[str, Any]) -> list[str]:
@@ -311,20 +302,18 @@ def get_drug_applied_to_treat_phenotype_nodes(record: dict[str, Any]) -> list[Na
 
 def get_drug_applied_to_treat_phenotype_edge(
     record: dict[str, Any],
-) -> ChemicalEntityToDiseaseOrPhenotypicFeatureAssociation:
+) -> ChemicalOrDrugOrTreatmentToDiseaseOrPhenotypicFeatureAssociation:
     """Return the aggregate drug-applied-to-treat-phenotype association for a CURE ID JSONL record."""
     drug = record["drug"]
     phenotype = record["phenotype"]
-    return ChemicalEntityToDiseaseOrPhenotypicFeatureAssociation(
+    return ChemicalOrDrugOrTreatmentToDiseaseOrPhenotypicFeatureAssociation(
         id=entity_id(),
         subject=drug["id"],
         predicate="biolink:applied_to_treat",
         object=phenotype["id"],
         **_cureid_jsonl_edge_params(record),
-        # TODO: Use this dedicated slot after Biolink adds treatment_outcome to this association class.
-        # treatment_outcome=_get_cureid_treatment_outcomes(record),
-        has_attribute=_get_cureid_treatment_outcome_attribute_ids(record),
-        supporting_text=_get_cureid_treatment_supporting_text_with_outcomes(record),
+        treatment_outcome=_get_cureid_treatment_outcomes(record) or None,
+        supporting_text=_get_cureid_supporting_text(record),
     )
 
 
@@ -348,16 +337,17 @@ def get_drug_applied_to_treat_condition_nodes(record: dict[str, Any]) -> list[Na
 
 def get_drug_applied_to_treat_condition_edge(
     record: dict[str, Any],
-) -> ChemicalEntityToDiseaseOrPhenotypicFeatureAssociation:
+) -> ChemicalOrDrugOrTreatmentToDiseaseOrPhenotypicFeatureAssociation:
     """Return the aggregate drug-applied-to-treat-condition association for a CURE ID JSONL record."""
     drug = record["drug"]
     condition = record["condition"]
-    return ChemicalEntityToDiseaseOrPhenotypicFeatureAssociation(
+    return ChemicalOrDrugOrTreatmentToDiseaseOrPhenotypicFeatureAssociation(
         id=entity_id(),
         subject=drug["id"],
         predicate="biolink:applied_to_treat",
         object=condition["id"],
         **_cureid_jsonl_edge_params(record),
+        treatment_outcome=_get_cureid_treatment_outcomes(record) or None,
     )
 
 

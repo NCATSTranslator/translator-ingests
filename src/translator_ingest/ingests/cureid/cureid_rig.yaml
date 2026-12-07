@@ -1,16 +1,26 @@
 name: CURE ID
 source_info:
   infores_id: infores:cureid
-  description: "CURE ID is a free platform developed by FDA and NIH to share novel uses of existing drugs - also known as drug repurposing/off-label use - and explore what others have tried. The goal is to find potential treatments for challenging diseases that lack good treatment options. Our mission is to use the information collected from users sharing their treatment experiences publicly on CURE ID to help inform what drugs are studied in clinical trials. The findings from these trials will enable the medical community to learn whether a drug is effective or not for it’s new use."
+  description: >-
+    CURE ID is an FDA/NIH platform for sharing de-identified case reports about
+    novel uses of existing medications. This ingest uses its public RASopathies
+    association-view graph exports, which aggregate evidence from case reports.
   citations:
     - "Farid T, Ruzhnikov MRZ, Duggal M, Tumas KC, Strongin S, Sid E, Fuchs SR, Sacks L, Pichard DC, Pilgrim-Grayson C, Mathé EA, Stone HA. CURE ID: A Platform to Collect Real-World Treatment Data for Drug Repurposing in Rare Genetic Disorders. Am J Med Genet C Semin Med Genet. 2025 Sep;199(3):189-193. doi: 10.1002/ajmg.c.32153. Epub 2026 Jan 7. PMID: [ 41496707 ](https://pubmed.ncbi.nlm.nih.gov/41496707/)"
+  terms_of_use_info:
+    terms_of_use_url: https://cure.ncats.io/terms
+    terms_of_use_description: CURE ID terms and conditions govern use of the platform and submitted content.
   data_access_locations:
     - https://opendata.ncats.nih.gov/public/cureid/
     - https://cure.ncats.io/
   data_provision_mechanisms:
     - file_download
   data_formats:
-    - tsv
+    - json
+  data_versioning_and_releases: >-
+    The rasopathies_translator_version_info.jsonl export supplies the CURE-ID
+    source version used for this ingest. The graph exports are JSONL files.
+  source_status: maintained_as_needed_updates
 
 ingest_info:
   ingest_categories:
@@ -21,29 +31,62 @@ ingest_info:
     associations, adverse events, and treatment outcomes, among other information. Information is collected from 
     case reports and series published in the medical literature.
   scope: >-
-    This initial ingest focuses on case report entities and relationships for RASopathies as documented in CURE ID.
+    This ingest reads seven RASopathies aggregate graph exports. The current
+    normalized output contains treatment, adverse-event, disease-phenotype,
+    and gene-condition associations. Local sequence-variant identifiers do not
+    survive strict normalization, so variant associations are not in that output.
 
   relevant_files:
-    - file_name: cureid_data.tsv
+    - file_name: rasopathies_condition_has_phenotype.jsonl
       location: https://opendata.ncats.nih.gov/public/cureid/
-      description: Manually and LLM curated associations between chemicals, diseases, phenotypic features, genes, and variants
-        from case reports in Cure ID and series published in the medical literature.
+      description: Aggregate condition-phenotype associations and supporting case-report evidence.
+    - file_name: rasopathies_drug_applied_to_treat_condition.jsonl
+      location: https://opendata.ncats.nih.gov/public/cureid/
+      description: Aggregate drug-condition treatment-use associations.
+    - file_name: rasopathies_drug_applied_to_treat_phenotype.jsonl
+      location: https://opendata.ncats.nih.gov/public/cureid/
+      description: Aggregate drug-phenotype treatment-use associations and outcomes.
+    - file_name: rasopathies_drug_has_adverse_event.jsonl
+      location: https://opendata.ncats.nih.gov/public/cureid/
+      description: Aggregate drug-adverse-event associations.
+    - file_name: rasopathies_gene_associated_with_condition.jsonl
+      location: https://opendata.ncats.nih.gov/public/cureid/
+      description: Aggregate gene-condition associations.
+    - file_name: rasopathies_gene_has_sequence_variant.jsonl
+      location: https://opendata.ncats.nih.gov/public/cureid/
+      description: Aggregate gene-variant associations with local variant identifiers.
+    - file_name: rasopathies_sequence_variant_genetically_associated_with_condition.jsonl
+      location: https://opendata.ncats.nih.gov/public/cureid/
+      description: Aggregate variant-condition associations with local variant identifiers.
+    - file_name: rasopathies_translator_version_info.jsonl
+      location: https://opendata.ncats.nih.gov/public/cureid/
+      description: Source version metadata used to identify the current export.
 
   included_content:
-    - file_name: cureid_data.tsv
-      included_records: All records
-      fields_used:
-      - subject_type
-      - subject_final_curie
-      - subject_final_label
-      - object_type
-      - object_final_curie
-      - object_final_label
-      - association_category
-      - biolink_predicate
-      - outcome
-      - pmid
-      - link
+    - file_name: rasopathies_condition_has_phenotype.jsonl
+      included_records: All aggregate association records.
+      fields_used: condition, phenotype, case_report_count, evidence
+    - file_name: rasopathies_drug_applied_to_treat_condition.jsonl
+      included_records: All aggregate association records.
+      fields_used: drug, condition, case_report_count, evidence
+    - file_name: rasopathies_drug_applied_to_treat_phenotype.jsonl
+      included_records: All aggregate association records.
+      fields_used: drug, phenotype, case_report_count, evidence.treatment_response, evidence.finding, evidence.case_report
+    - file_name: rasopathies_drug_has_adverse_event.jsonl
+      included_records: All aggregate association records.
+      fields_used: drug, phenotype, case_report_count, outcomes, evidence.adverse_event, evidence.case_report
+    - file_name: rasopathies_gene_associated_with_condition.jsonl
+      included_records: All aggregate association records.
+      fields_used: gene, condition, case_report_count, evidence.diagnosis, evidence.case_report
+    - file_name: rasopathies_gene_has_sequence_variant.jsonl
+      included_records: All aggregate association records enter the transform; strict normalization removes their local variant edges.
+      fields_used: gene, gene_variant, case_report_count, evidence.diagnosis, evidence.case_report
+    - file_name: rasopathies_sequence_variant_genetically_associated_with_condition.jsonl
+      included_records: All aggregate association records enter the transform; strict normalization removes their local variant edges.
+      fields_used: gene_variant, condition, case_report_count, evidence.diagnosis, evidence.case_report
+    - file_name: rasopathies_translator_version_info.jsonl
+      included_records: The CURE-ID source version record.
+      fields_used: source_versions
 
 target_info:
   infores_id: infores:cureid
@@ -54,14 +97,17 @@ target_info:
         - biolink:has_phenotype
       object_categories:
         - biolink:Disease
+        - biolink:Phenomenon
         - biolink:PhenotypicFeature
       knowledge_level:
         - observation
       agent_type:
         - manual_agent
+      primary_knowledge_sources:
+        - infores:cureid
       edge_properties:
-        - supporting_text
-        - evidence_count
+        - biolink:supporting_text
+        - biolink:evidence_count
       ui_explanation: One or more CURE ID users (patients and health care providers) have reported that a disease has a particular phenotype.
     - subject_categories:
         - biolink:ChemicalEntity
@@ -70,17 +116,21 @@ target_info:
         - biolink:applied_to_treat
       object_categories:
         - biolink:Disease
+        - biolink:Phenomenon
         - biolink:PhenotypicFeature
       knowledge_level:
         - observation
       agent_type:
         - manual_agent
+      primary_knowledge_sources:
+        - infores:cureid
       edge_properties:
-        - evidence_count
-        - has_attribute
-        - supporting_text
+        - biolink:evidence_count
+        - biolink:supporting_text
+        - biolink:treatment_outcome
       ui_explanation: One or more CURE ID users (patients and health care providers) have reported that a medication was applied_to_treat a particular disease or phenotype.
     - subject_categories:
+        - biolink:ChemicalEntity
         - biolink:SmallMolecule
       predicates:
         - biolink:has_adverse_event
@@ -91,10 +141,12 @@ target_info:
         - observation
       agent_type:
         - manual_agent
+      primary_knowledge_sources:
+        - infores:cureid
       edge_properties:
-        - supporting_text
-        - evidence_count
-        - FDA_adverse_event_level
+        - biolink:supporting_text
+        - biolink:evidence_count
+        - biolink:FDA_adverse_event_level
       ui_explanation: One or more CURE ID users (patients and health care providers) have reported that a medication had an adverse event related to a particular disease or phenotype.
     - subject_categories:
         - biolink:Gene
@@ -106,34 +158,42 @@ target_info:
         - observation
       agent_type:
         - manual_agent
+      primary_knowledge_sources:
+        - infores:cureid
       edge_properties:
-        - supporting_text
-        - evidence_count
+        - biolink:supporting_text
+        - biolink:evidence_count
       ui_explanation: One or more CURE ID users (patients and health care providers) have reported that a gene is associated with a particular disease.
   node_type_info:
-    - node_categories:
-        - biolink:Disease
+    - node_category: biolink:Disease
       source_identifier_types:
+        - HP
         - MONDO
         - UMLS
-    - node_categories:
-        - biolink:PhenotypicFeature
+      additional_notes:
+        - Some source phenotype identifiers normalize to Disease nodes.
+    - node_category: biolink:PhenotypicFeature
       source_identifier_types:
         - HP
         - NCIT
-        - UMLS
-    - node_categories:
-        - biolink:SmallMolecule
+    - node_category: biolink:SmallMolecule
       source_identifier_types:
         - CHEBI
-    - node_categories:
-        - biolink:ChemicalEntity
+        - RXCUI
+      additional_notes:
+        - RXCUI source drug identifiers normalize to CHEBI SmallMolecule nodes.
+    - node_category: biolink:ChemicalEntity
       source_identifier_types:
+        - CHEBI
         - UNII
-    - node_categories:
-        - biolink:Gene
+    - node_category: biolink:Gene
       source_identifier_types:
         - NCBIGene
+    - node_category: biolink:Phenomenon
+      source_identifier_types:
+        - UMLS
+      additional_notes:
+        - Three UMLS source phenotype nodes normalize to Phenomenon.
 
 provenance_info:
   contributions:

@@ -1,7 +1,7 @@
 import pytest
 
 from biolink_model.datamodel.pydanticmodel_v2 import (
-    ChemicalEntityToDiseaseOrPhenotypicFeatureAssociation,
+    ChemicalOrDrugOrTreatmentToDiseaseOrPhenotypicFeatureAssociation,
     ChemicalOrDrugOrTreatmentAdverseEventAssociation,
     DiseaseToPhenotypicFeatureAssociation,
     GeneToDiseaseAssociation,
@@ -17,8 +17,10 @@ from biolink_model.datamodel.pydanticmodel_v2 import (
     ChemicalEntity,
     Gene,
     SequenceVariant,
+    TreatmentOutcomeEnum,
 )
 from translator_ingest.ingests.cureid.cureid import (
+    _get_cureid_treatment_outcomes,
     extract_cureid_source_version,
     get_condition_has_phenotype_edge,
     get_condition_has_phenotype_nodes,
@@ -49,7 +51,7 @@ CUREID_SOURCES = [
 # ── Fixtures: one per association type from cureid.py ───────────────────────
 EDGE_FIXTURES = [
     {
-        "association_class": ChemicalEntityToDiseaseOrPhenotypicFeatureAssociation,
+        "association_class": ChemicalOrDrugOrTreatmentToDiseaseOrPhenotypicFeatureAssociation,
         "params": {
             "id": "uuid:cureid-chem-disease",
             "subject": "RXCUI:161",
@@ -59,6 +61,7 @@ EDGE_FIXTURES = [
             "agent_type": AgentTypeEnum.manual_agent,
             "sources": CUREID_SOURCES,
             "publications": ["PMID:33332065"],
+            "treatment_outcome": [TreatmentOutcomeEnum.improved],
         },
     },
     {
@@ -251,7 +254,7 @@ def test_drug_applied_to_treat_phenotype_nodes_trust_jsonl_roles():
 
 
 def test_drug_applied_to_treat_phenotype_edge_payload():
-    """Map treatment outcomes to interim attributes until Biolink supports treatment_outcome."""
+    """Map aggregate treatment outcomes to Biolink's dedicated slot."""
     record = {
         "drug": {"id": "CHEBI:75998", "name": "Trametinib"},
         "predicate": {"id": "applied_to_treat", "label": "applied to treat"},
@@ -282,19 +285,41 @@ def test_drug_applied_to_treat_phenotype_edge_payload():
     assert edge.knowledge_level == KnowledgeLevelEnum.observation
     assert edge.agent_type == AgentTypeEnum.manual_agent
     assert edge.evidence_count == 3
-    assert edge.has_attribute == [
-        "CUREID:treatment_outcome_patient_improved",
-        "CUREID:treatment_outcome_patient_fully_recovered",
+    assert isinstance(edge, ChemicalOrDrugOrTreatmentToDiseaseOrPhenotypicFeatureAssociation)
+    assert edge.treatment_outcome == [
+        TreatmentOutcomeEnum.improved,
+        TreatmentOutcomeEnum.fully_recovered,
     ]
-    assert edge.supporting_text == [
-        "Hypertrophic cardiomyopathy (with symptoms)",
-        "treatment_outcome: Patient improved",
-        "treatment_outcome: Patient fully recovered",
-    ]
+    assert edge.has_attribute is None
+    assert edge.supporting_text == ["Hypertrophic cardiomyopathy (with symptoms)"]
     assert edge.sources[0].source_record_urls == [
         "https://cure.ncats.io/case-1",
         "https://cure.ncats.io/case-2",
     ]
+
+
+@pytest.mark.parametrize(
+    ("source_outcome", "expected"),
+    [
+        ("Patient fully recovered", TreatmentOutcomeEnum.fully_recovered),
+        ("Patient improved", TreatmentOutcomeEnum.improved),
+        ("Patient’s condition was unchanged", TreatmentOutcomeEnum.unchanged),
+        ("Patient died", TreatmentOutcomeEnum.died),
+    ],
+)
+def test_cureid_treatment_outcome_mapping(source_outcome: str, expected: TreatmentOutcomeEnum) -> None:
+    """Map every outcome currently present in the RASopathies treatment exports."""
+    record = {"evidence": [{"treatment_response": {"outcome": source_outcome}}]}
+
+    assert _get_cureid_treatment_outcomes(record) == [expected]
+
+
+def test_cureid_treatment_outcome_mapping_rejects_unknown_value() -> None:
+    """Surface a new source label instead of silently misclassifying it."""
+    record = {"evidence": [{"treatment_response": {"outcome": "New source outcome"}}]}
+
+    with pytest.raises(KeyError, match="New source outcome"):
+        _get_cureid_treatment_outcomes(record)
 
 
 def test_drug_applied_to_treat_condition_nodes_trust_jsonl_roles():
@@ -336,6 +361,8 @@ def test_drug_applied_to_treat_condition_edge_payload():
     assert edge.knowledge_level == KnowledgeLevelEnum.observation
     assert edge.agent_type == AgentTypeEnum.manual_agent
     assert edge.evidence_count == 4
+    assert isinstance(edge, ChemicalOrDrugOrTreatmentToDiseaseOrPhenotypicFeatureAssociation)
+    assert edge.treatment_outcome is None
     assert edge.supporting_text is None
     assert edge.has_attribute is None
     assert edge.sources[0].source_record_urls == [
