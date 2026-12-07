@@ -1,10 +1,28 @@
+import re
 import yaml
+from datetime import datetime, timezone
 from dataclasses import dataclass, field, fields, asdict
 from typing import Any, Dict
 
-from orion import KGXKnowledgeSource
+from orion import KGXGraphMetadata, KGXKnowledgeSource
 
 from translator_ingest import INGESTS_PARSER_PATH
+
+# Matches a semantic version of the form MAJOR.MINOR.PATCH (e.g. "1.0.0").
+SEMANTIC_VERSION_PATTERN = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+
+# ORION namespaces the graph metadata terms it defines as `orion:`. This pipeline computes the values it
+# publishes, and they do not always mean what ORION's do - a build version here is an underscore-joined
+# composite of pipeline versions, where ORION's is a hash of its own inputs. The terms are published under a
+# translator-ingests vocabulary instead, so consumers can tell which vocabulary defines what they are reading.
+ORION_VOCABULARY = "orion"
+TRANSLATOR_VOCABULARY = "translator"
+TRANSLATOR_VOCABULARY_URL = "https://github.com/NCATSTranslator/translator-ingests"
+
+# Terms of the translator-ingests vocabulary that are referred to by name elsewhere.
+TRANSLATOR_BUILD_VERSION = f"{TRANSLATOR_VOCABULARY}:buildVersion"
+TRANSLATOR_NODE_COUNT = f"{TRANSLATOR_VOCABULARY}:nodeCount"
+TRANSLATOR_EDGE_COUNT = f"{TRANSLATOR_VOCABULARY}:edgeCount"
 
 
 @dataclass
@@ -13,6 +31,8 @@ class PipelineMetadata:
     source: str
     # source_version: version of the source data itself, as determined by a get_latest_version() function
     source_version: str | None = None
+    # source_download_date: the timestamp (ISO 8601) the source data was actually fetched
+    source_download_date: str | None = None
     # transform_version: version of the translator-ingests ingest code used to generate KGX files from the source data
     transform_version: str | None = None
     # The following are normalization versions (babel_version, node_normalizer_version, normalization_code_version)
@@ -35,9 +55,13 @@ class PipelineMetadata:
     # build_version: a composite version representing all the dependencies which should be considered when determining
     # whether the pipeline needs to be run, or if an ingest was already fully completed
     build_version: str | None = None
+    # build_date: the timestamp (ISO 8601) the build was generated
+    build_date: str | None = None
     # release_version: a version assigned to a completed ingest when it is released
     # (moved to the releases directory, compressed, and distribution metadata generated)
     release_version: str | None = None
+    # release_date: the timestamp (ISO 8601) the release was made
+    release_date: str | None = None
     # data: a URL pointing to the pipeline stage artifacts used to process an entire ingest
     data: str | None = None
     # koza_config: the koza config yaml file associated with an ingest
@@ -78,13 +102,71 @@ class PipelineMetadata:
         del pipeline_metadata_dict["koza_config"]
         return pipeline_metadata_dict
 
+def current_iso_date() -> str:
+    # Current UTC timestamp in ISO 8601 format (e.g., "2026-07-09T14:23:51Z"), with seconds precision.
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def next_release_version(previous_release_version: str | None) -> str:
+    """Compute the next semantic release version (MAJOR.MINOR.PATCH).
+
+    The patch component is bumped on every release. If there is no previous
+    release carrying a valid semantic version (``None``, or a legacy
+    date-based version like ``"2026_06_10"``), versioning starts fresh at
+    ``"1.0.0"``.
+
+    >>> next_release_version(None)
+    '1.0.0'
+    >>> next_release_version("2026_06_10")
+    '1.0.0'
+    >>> next_release_version("1.0.0")
+    '1.0.1'
+    >>> next_release_version("1.2.9")
+    '1.2.10'
+    """
+    if previous_release_version is None:
+        return "1.0.0"
+    match = SEMANTIC_VERSION_PATTERN.match(previous_release_version)
+    if not match:
+        return "1.0.0"
+    major, minor, patch = (int(part) for part in match.groups())
+    return f"{major}.{minor}.{patch + 1}"
+
+
+def _to_translator_vocabulary(value: Any) -> Any:
+    """Recursively rename every ORION vocabulary term in a graph metadata value to its translator term."""
+    if isinstance(value, dict):
+        return {_to_translator_term(key): _to_translator_vocabulary(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_to_translator_vocabulary(item) for item in value]
+    return value
+
+
+def _to_translator_term(key: str) -> str:
+    """Rename a single ORION vocabulary term, leaving terms of every other vocabulary alone."""
+    prefix, separator, term = key.partition(":")
+    if separator and prefix == ORION_VOCABULARY:
+        return f"{TRANSLATOR_VOCABULARY}:{term}"
+    return key
+
+
+def to_translator_graph_metadata(graph_metadata: KGXGraphMetadata) -> Dict[str, Any]:
+    """Serialize graph metadata using the translator-ingests vocabulary in place of ORION's."""
+    translator_metadata = _to_translator_vocabulary(graph_metadata.to_dict())
+    # The prefix is declared in the context as well as used by the terms, and is not itself a term.
+    context = translator_metadata["@context"]
+    context.pop(ORION_VOCABULARY, None)
+    context[TRANSLATOR_VOCABULARY] = TRANSLATOR_VOCABULARY_URL
+    return translator_metadata
+
+
 def get_kgx_source_from_rig(source: str) -> KGXKnowledgeSource:
     """Read a source's rig YAML file and create a KGXSource instance."""
     rig_yaml_file = INGESTS_PARSER_PATH / source / f"{source}_rig.yaml"
     if not rig_yaml_file.exists():
         raise FileNotFoundError(f"Rig YAML file not found for {source}")
 
-    with rig_yaml_file.open("r") as rig_file:
+    with rig_yaml_file.open("r", encoding="utf-8") as rig_file:
         rig_data = yaml.safe_load(rig_file)
         rig_name = rig_data.get("name", source)
         rig_source_info = rig_data["source_info"]

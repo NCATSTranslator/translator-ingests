@@ -5,7 +5,6 @@ import time
 import shutil
 
 from dataclasses import is_dataclass, asdict
-from datetime import datetime
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
@@ -18,13 +17,14 @@ from kghub_downloader.main import main as kghub_download
 from koza.runner import KozaRunner
 from koza.model.formats import OutputFormat as KozaOutputFormat
 
-from orion import KGXGraphMetadata, generate_schema, MetaKnowledgeGraphBuilder, MERGING_CODE_VERSION
-from orion.normalization import get_current_node_norm_version, get_current_babel_version, NORMALIZATION_CODE_VERSION
+from orion import (KGXGraphMetadata, generate_schema, MetaKnowledgeGraphBuilder, MERGING_CODE_VERSION,
+                   get_current_node_norm_version, get_current_babel_version, NORMALIZATION_CODE_VERSION)
 
 from translator_ingest import INGESTS_PARSER_PATH, INGESTS_STORAGE_URL
 from translator_ingest.merging import merge_single
 from translator_ingest.normalize import normalize_kgx_files
-from translator_ingest.util.metadata import PipelineMetadata, get_kgx_source_from_rig
+from translator_ingest.util.metadata import (PipelineMetadata, get_kgx_source_from_rig, current_iso_date,
+                                             to_translator_graph_metadata)
 from translator_ingest.util.storage.local import (
     get_output_directory,
     get_source_data_directory,
@@ -36,7 +36,11 @@ from translator_ingest.util.storage.local import (
     write_ingest_file,
 )
 from translator_ingest.util.validate_biolink_kgx import ValidationStatus, get_validation_status, validate_kgx, validate_kgx_nodes_only
-from translator_ingest.util.download_utils import substitute_version_in_download_yaml
+from translator_ingest.util.download_utils import (
+    get_recorded_download_date,
+    record_download_metadata,
+    substitute_version_in_download_yaml,
+)
 
 logger = get_logger(__name__)
 
@@ -91,7 +95,16 @@ def get_ingest_module(source: str) -> ModuleType:
         raise NotImplementedError(error_message)
 
 # Determine the latest available version for the source using the function from the ingest module
-def get_latest_source_version(source):
+def get_latest_source_version(source: str) -> str:
+    """Determine the latest source version, falling back to the last successful build's version.
+
+    A lookup fails if the ingest's get_latest_version() raises or returns anything other than a
+    non-empty string. On failure, the source_version from the source's latest build file is used
+    if one exists; otherwise the failure is raised.
+
+    :param source: Source name
+    :return: The source version to build
+    """
     ingest_module = get_ingest_module(source)
     try:
         # Get a reference to the get_latest_source_version function
@@ -109,17 +122,21 @@ def get_latest_source_version(source):
         # Call it and return the latest version
         logger.info(f"Determining latest version for {source}...")
         latest_version = latest_version_fn()
+        # Reject empty or non-string versions here, so they take the same fallback path as a raised error.
+        if not isinstance(latest_version, str) or not latest_version.strip():
+            raise ValueError(f"get_latest_version() for {source} returned {latest_version!r}, "
+                             f"expected a non-empty string.")
+        latest_version = latest_version.strip()
         logger.info(f"Latest version for {source} established: {latest_version}")
         return latest_version
-    except Exception as e:
-        logger.error(f'Failed to retrieve latest version for {source}, attempting fallback to current version. '
-                     f'Error: {e}.')
+    except Exception:
         last_version = get_last_successful_source_version(source)
-        if last_version is not None:
-            logger.info(f'Fallback version identified for {source}: {last_version}.')
-            return last_version
-        logger.error(f'Fallback version could not be identified for {source}.')
-        raise e
+        if last_version is None:
+            logger.error(f"Version lookup failed for {source} and there is no previous build to fall back to.")
+            raise
+        logger.error(f"Version lookup failed for {source}; building last successful version {last_version} instead.",
+                     exc_info=True)
+        return last_version
 
 def get_transform_version(source: str) -> str:
     """Compute a content hash of the ingest's source files.
@@ -161,7 +178,7 @@ def download(pipeline_metadata: PipelineMetadata):
         # Download the data
         # Don't need to check if file(s) already downloaded, kg downloader handles that
         logger.info(f"Downloading source data for {pipeline_metadata.source}...")
-        kghub_download(yaml_file=str(download_yaml_with_version), output_dir=str(source_data_output_dir))
+        report = kghub_download(yaml_file=str(download_yaml_with_version), output_dir=str(source_data_output_dir))
     finally:
         # Clean up the specified download_yaml file if it exists and
         # is a temporary file with versioning resolved but is
@@ -169,6 +186,10 @@ def download(pipeline_metadata: PipelineMetadata):
         if download_yaml_with_version and \
                 download_yaml_with_version != download_yaml_file:
             download_yaml_with_version.unlink(missing_ok=True)
+
+    # Record when source data was actually fetched. The timestamp is only refreshed when a real
+    # download happened this run; cache-hit reruns preserve the existing downloaded_at.
+    record_download_metadata(pipeline_metadata, report)
 
 
 # Check if the transform stage was already completed
@@ -382,13 +403,19 @@ def merge(pipeline_metadata: PipelineMetadata):
         logger.info(f"Merge complete for {pipeline_metadata.source} (nodes-only, copied without merging).")
         return
 
+    # This stage only runs when the merge is incomplete or an OVERWRITE was requested. ORION's
+    # KGXFileMerger refuses to write over existing merged files and reports that as a merge error
+    # instead of raising, so stale output from an earlier run would otherwise survive an OVERWRITE
+    # and flow into validation and release unnoticed. Clear the outputs first.
+    for stale_output in (output_nodes_file, output_edges_file, output_metadata_file):
+        stale_output.unlink(missing_ok=True)
+
     merge_single(
         source_id=pipeline_metadata.source,
         input_nodes_file=normalized_nodes_file,
         input_edges_file=normalized_edges_file,
         output_nodes_file=output_nodes_file,
         output_edges_file=output_edges_file,
-        output_metadata_file=output_metadata_file,
         source_version=pipeline_metadata.source_version
     )
 
@@ -518,10 +545,12 @@ def generate_graph_metadata(pipeline_metadata: PipelineMetadata):
         name=pipeline_metadata.source,
         description="A knowledge graph built for the NCATS Biomedical Data Translator project using Translator-Ingests"
                     ", Biolink Model, and Node Normalizer.",
-        license="MIT",
+        license="",
         url=storage_url,
-        version=pipeline_metadata.build_version,
-        date_created=datetime.now().strftime("%Y_%m_%d"),
+        # An ingest build has no release version yet, release_ingest() assigns one later.
+        version=pipeline_metadata.release_version or "",
+        build_version=pipeline_metadata.build_version,
+        date_created=current_iso_date(),
         biolink_version=pipeline_metadata.biolink_version,
         babel_version=pipeline_metadata.babel_version,
         knowledge_sources=[data_source_info]
@@ -535,19 +564,17 @@ def generate_graph_metadata(pipeline_metadata: PipelineMetadata):
     # Check if this is a nodes-only ingest
     max_edge_count = pipeline_metadata.koza_config.get('max_edge_count')
     if max_edge_count == 0 and (graph_edges_file_path is None or not Path(graph_edges_file_path).exists()):
-        logger.info(f"Skipping graph analysis for nodes-only ingest {pipeline_metadata.source}")
         # For nodes-only ingests, use the source_metadata as is without analysis
         # TODO get generate_schema working for nodes-only
-        graph_metadata = asdict(source_metadata)
+        logger.info(f"Skipping graph analysis for nodes-only ingest {pipeline_metadata.source}")
     else:
-        # construct the full graph_metadata by combining source_metadata from translator-ingests with an ORION analysis
+        # complete the source_metadata from translator-ingests with an ORION analysis of the KGX files
         source_metadata.schema = generate_schema(nodes_file_path=graph_nodes_file_path,
                                                  edges_file_path=graph_edges_file_path,
                                                  biolink_version=pipeline_metadata.biolink_version)
-        graph_metadata = source_metadata.to_json()
     write_ingest_file(file_type=IngestFileType.GRAPH_METADATA_FILE,
                       pipeline_metadata=pipeline_metadata,
-                      data=graph_metadata)
+                      data=to_translator_graph_metadata(source_metadata))
     logger.info(f"Graph metadata complete for {pipeline_metadata.source}. Preparing ingest metadata...")
 
     transform_metadata_file_path = get_versioned_file_paths(
@@ -614,6 +641,9 @@ def run_pipeline(source: str, transform_only: bool = False, overwrite: bool = Fa
 
     # Download the source data
     download(pipeline_metadata)
+    # Carry the recorded download timestamp (either new or from a previous download) into the
+    # pipeline metadata so it surfaces in the build and release metadata outputs.
+    pipeline_metadata.source_download_date = get_recorded_download_date(pipeline_metadata)
 
     # Transform the source data into KGX files if needed
     # Transform version is auto-computed as a content hash of the ingest's source files
@@ -672,6 +702,7 @@ def run_pipeline(source: str, transform_only: bool = False, overwrite: bool = Fa
         return
 
     pipeline_metadata.build_version = pipeline_metadata.generate_build_version()
+    pipeline_metadata.build_date = current_iso_date()
     if is_graph_metadata_complete(pipeline_metadata) and not overwrite:
         logger.info(
             f"Graph metadata already completed for {pipeline_metadata.source} ({pipeline_metadata.source_version})."

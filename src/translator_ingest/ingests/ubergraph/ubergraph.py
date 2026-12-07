@@ -38,13 +38,20 @@ EXTRACTED_ONTOLOGY_PREFIXES = [
     "OBI",
     "MAXO",
     "ECO",
-    "NCBITaxon",
     "FOODON",
     "MI",
     "UO"
 ]
 
 EXTRACTED_ONTOLOGY_PREFIXES_SET = set(EXTRACTED_ONTOLOGY_PREFIXES)
+
+# Node CURIEs excluded (along with all of their edges) because they normalize incorrectly,
+# e.g. NCIT:C184960 normalizes to "UniProtKB:P0DTC1|P0DTD1". Temporary workaround until the
+# normalizer is fixed; remove entries once they normalize correctly.
+EXCLUDED_NODE_CURIES = {
+    "NCIT:C184960",
+    "NCIT:C16375",
+}
 
 # Source predicate IRIs mapped directly to their Biolink predicate. Only edges whose
 # predicate IRI appears here are ingested; add entries to support more predicates.
@@ -142,7 +149,7 @@ def prepare_ontology_data(koza: koza.KozaTransform, data: Iterable[dict[str, Any
                     node_mapping_failures.append(node_iri)
                     continue
                 node_prefix = node_curie.split(":", 1)[0]
-                if node_prefix in EXTRACTED_ONTOLOGY_PREFIXES_SET:
+                if node_prefix in EXTRACTED_ONTOLOGY_PREFIXES_SET and node_curie not in EXCLUDED_NODE_CURIES:
                     node_curies[node_id] = node_curie
 
         koza.log(f"Nodes: {len(node_curies):,} successfully converted, {len(node_mapping_failures):,} failures.", level="INFO")
@@ -190,13 +197,13 @@ def prepare_ontology_data(koza: koza.KozaTransform, data: Iterable[dict[str, Any
 @koza.transform(tag="redundant_graph")
 def transform_redundant_graph(koza: koza.KozaTransform, data: Iterable[dict[str, Any]]) -> Iterable[KnowledgeGraph]:
     BATCH_SIZE = 2000000
-    
+
     nodes_seen = set()
     nodes_batch = []
     edges_batch = []
 
     batch_count = 0
-    
+
     for record in data:
         # Records are already filtered and converted to CURIEs/predicates in prepare_data.
         subject_curie = record["subject"]
@@ -219,14 +226,14 @@ def transform_redundant_graph(koza: koza.KozaTransform, data: Iterable[dict[str,
             knowledge_level=KnowledgeLevelEnum.knowledge_assertion,
             agent_type=AgentTypeEnum.manual_agent,
         ))
-        
+
         if len(edges_batch) >= BATCH_SIZE:
             batch_count += 1
             koza.log(f"Yielding batch {batch_count} with {len(edges_batch):,} edges and {len(nodes_batch):,} nodes...", level="INFO")
             yield KnowledgeGraph(nodes=nodes_batch, edges=edges_batch)
             nodes_batch = []
             edges_batch = []
-    
+
     if edges_batch:
         batch_count += 1
         koza.log(f"Yielding final batch {batch_count} with {len(edges_batch):,} edges and {len(nodes_batch):,} nodes...", level="INFO")

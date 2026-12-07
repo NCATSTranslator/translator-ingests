@@ -1,7 +1,6 @@
 from typing import Iterable, Any
 
 import koza
-import requests
 
 from biolink_model.datamodel.pydanticmodel_v2 import (
     Gene,
@@ -23,9 +22,7 @@ from koza.model.graphs import KnowledgeGraph
 from translator_ingest.util.biolink import build_association_knowledge_sources
 from translator_ingest.util.transform_utils import entity_id
 from translator_ingest.util.biolink import INFORES_GOA, INFORES_INTACT
-
-# Constants
-GOA_RELEASE_METADATA_URL = "https://current.geneontology.org/metadata/release-date.json"
+from translator_ingest.util.http_utils import get_geneontology_release_version
 
 # Supporting source mapping based on GOA `Assigned_By` field.
 # We only map values with clear upstream source identity.
@@ -42,18 +39,7 @@ ASSIGNED_BY_TO_SUPPORTING_INFORES = {
 
 def get_latest_version() -> str:
     """Fetch the current GOA release version from the public metadata endpoint."""
-    try:
-        response = requests.get(GOA_RELEASE_METADATA_URL, timeout=10)
-        response.raise_for_status()
-        metadata = response.json()
-    except requests.RequestException as exc:
-        raise RuntimeError(f"Unable to retrieve GOA release metadata from {GOA_RELEASE_METADATA_URL}") from exc
-
-    version = metadata.get("date")
-    if not version:
-        raise RuntimeError(f"GOA metadata from {GOA_RELEASE_METADATA_URL} did not include a 'date' field")
-
-    return version
+    return get_geneontology_release_version()
 
 
 # Dynamic category assignments from Biolink pydantic models
@@ -96,7 +82,7 @@ QUALIFIER_TO_PREDICATE = {
     "enables": "biolink:enables",
     "located_in": "biolink:located_in",
     "part_of": "biolink:part_of",
-    "involved_in": "biolink:involved_in",
+    "involved_in": "biolink:actively_involved_in",
     "contributes_to": "biolink:contributes_to",
     "colocalizes_with": "biolink:colocalizes_with",
     "is_active_in": "biolink:active_in",
@@ -112,7 +98,7 @@ QUALIFIER_TO_PREDICATE = {
 
 # Fallback mapping for aspect-based predicates (used when the qualifier is not recognized)
 ASPECT_TO_PREDICATE = {
-    "P": "biolink:involved_in",  # Biological Process
+    "P": "biolink:actively_involved_in",  # Biological Process
     "F": "biolink:enables",  # Molecular Function
     "C": "biolink:located_in",  # Cellular Component
 }
@@ -193,15 +179,19 @@ def transform_record(koza: koza.KozaTransform, record: dict[str, Any]) -> Iterab
     go_id = record["GO_ID"]  # GO term identifier
     aspect = record["Aspect"]  # P (Process), F (Function), C (Component)
     db_object_symbol = record["DB_Object_Symbol"]  # Gene symbol
-    qualifier = record["Qualifier"]  # Can contain "NOT" for negative associations
+    qualifier = record["Qualifier"]  # Pipe-separated, e.g. "enables" or "NOT|enables"
     # Pipe-separated publication references
     # Only retain valid PMIDs per RIG guidance (exclude GO_REF, ISBN, Reactome, etc.)
     db_references_raw = record.get("DB_Reference", "")
     publications = db_references_raw.split("|") if db_references_raw else []
     evidence_code = record["Evidence_Code"]  # GO evidence code (EXP, IEA, etc.)
-    taxon = record["Taxon"]  # NCBI taxonomy identifier
     db_object_name = record["DB_Object_Name"]  # Full gene name/description
     assigned_by = record.get("Assigned_By")
+
+    # Negated (NOT) annotations are not ingested, per the Translator policy on negated edges
+    # agreed at the DINGO WG meeting of 28-July-2026 (see issues #473 and #474)
+    if "NOT" in qualifier.split("|"):
+        return None
 
     # Determine Biolink class based on the database source
     # The DB field contains the database name (e.g., "UniProtKB"), not the DB_Object_ID
@@ -228,7 +218,6 @@ def transform_record(koza: koza.KozaTransform, record: dict[str, Any]) -> Iterab
         id=node_id,
         name=db_object_symbol,
         category=biolink_class.model_fields["category"].default,  # Dynamic category from Biolink model
-        in_taxon=[taxon.replace("taxon:", "NCBITaxon:")],  # Convert GO taxon format to Biolink NCBI format
         description=db_object_name if db_object_name else None,  # Include full entity name as description
     )
 
@@ -242,11 +231,7 @@ def transform_record(koza: koza.KozaTransform, record: dict[str, Any]) -> Iterab
 
     # Get predicate from qualifier mapping (primary) or aspect mapping (fallback)
     # The qualifier field contains the actual relationship type, which is more specific than the aspect
-    # Handle NOT qualifiers by extracting the base qualifier
-    base_qualifier = qualifier.replace("NOT|", "") if qualifier.startswith("NOT|") else qualifier
-
-    # Try to get predicate from qualifier first
-    predicate = QUALIFIER_TO_PREDICATE.get(base_qualifier)
+    predicate = QUALIFIER_TO_PREDICATE.get(qualifier)
 
     # Fallback to aspect-based predicate if qualifier not recognized
     if not predicate:
@@ -299,7 +284,6 @@ def transform_record(koza: koza.KozaTransform, record: dict[str, Any]) -> Iterab
             subject=entity.id,
             predicate=predicate,
             object=go_term.id,
-            negated="NOT" in qualifier,  # Handle negative associations from the GAF qualifier field
             has_evidence_of_type=[f"ECO:{evidence_code}"],  # Biolink pydantic model centric: Formats evidence as ECO CURIE
             publications=publications_list,
             # Manual QA 1 fix: removed aggregator_knowledge_source per Matt's comment
@@ -317,7 +301,6 @@ def transform_record(koza: koza.KozaTransform, record: dict[str, Any]) -> Iterab
             subject=entity.id,
             predicate=predicate,
             object=go_term.id,
-            negated="NOT" in qualifier,  # Handle negative associations from the GAF qualifier field
             has_evidence_of_type=[f"ECO:{evidence_code}"],  # Biolink pydantic model centric: Formats evidence as ECO CURIE
             publications=publications_list,
             # Manual QA 1 fix: removed aggregator_knowledge_source per Matt's comment

@@ -15,8 +15,9 @@ Usage:
     >>> # For source-specific logging with file output:
     >>> setup_logging(source="go_cam")  # Creates /logs/go_cam/{timestamp}/
 """
-
+import sys
 import logging
+from loguru import logger as loguru_logger
 import warnings
 from datetime import datetime
 from pathlib import Path
@@ -121,5 +122,10 @@ def setup_logging(
     # Suppress some particularly noisy linkml warnings project-wide
     warnings.filterwarnings("ignore", message=".*namespace is already mapped.*")
     warnings.filterwarnings("ignore", message=".*Importing.*from source.*")
+
+    # Tame the separate Loguru logger used by Koza
+    # to report only at the pipeline chosen level
+    loguru_logger.remove()
+    loguru_logger.add(sys.stderr, level=level)
 
     return log_dir

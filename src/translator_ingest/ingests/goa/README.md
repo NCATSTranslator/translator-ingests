@@ -19,7 +19,7 @@ make transform SOURCE_ID=goa
 ### Scope
 - Processes GOA GAF (2.2) files for human and mouse.
 - Includes both manually curated and electronically inferred annotations.
-- No record-level filtering beyond species; negated annotations are retained and represented explicitly.
+- Record-level filtering is limited to species and negation: negated (NOT) annotations are dropped.
 
 ### Inputs
 - Human: `goa_human.gaf.gz`
@@ -46,19 +46,18 @@ GO aspect is mapped to the most specific Biolink class:
 Rationale: Using specific GO-domain classes improves downstream reasoning and alignment with Biolink’s semantic hierarchy.
 
 ### Predicate Selection
-1. Prefer qualifier-based predicates when present, covering standard and upstream-effect relations (e.g., enables, contributes_to, participates_in, located_in, is_active_in, colocalizes_with, acts_upstream_of, acts_upstream_of_or_within, and their positive/negative effect variants).
+1. Prefer qualifier-based predicates when present, covering standard and upstream-effect relations (e.g., enables, contributes_to, actively_involved_in, located_in, is_active_in, colocalizes_with, acts_upstream_of, acts_upstream_of_or_within, and their positive/negative effect variants).
 2. If a qualifier is absent or unrecognized, fall back to aspect-based defaults:
-   - P → participates_in
+   - P → actively_involved_in
    - F → enables
    - C → located_in
 
 Rationale: Qualifiers encode the intended semantic relationship; aspect fallback ensures broad coverage when qualifiers are missing.
 
 ### Negation Handling
-- GOA encodes negation via the NOT qualifier. Negated assertions are included and represented via an explicit `negated` flag on the association.
-- No pre-filtering of NOT annotations is performed at the configuration level.
+- GOA encodes negation via the NOT qualifier (e.g. `NOT|enables`). Records whose qualifier contains NOT are skipped in the transform and produce no nodes or edges.
 
-Rationale: Retaining negation preserves essential scientific context and avoids false-positive assertions.
+Rationale: Negated edge associations are not included as a matter of general policy within Translator at present, per the DINGO WG decision of 28-July-2026 (see issues #473 and #474).
 
 ### Publications and Evidence
 - Publications: only valid PMIDs are retained. Items that are not PMIDs (e.g., GO_REF, ISBN, database pages) are excluded. Bare numeric PMIDs are normalized to the PMID CURIE form.
@@ -77,12 +76,6 @@ Rationale: Prioritizing PMIDs improves citation quality; mapping evidence to kno
 
 Rationale: Prefer specific association classes where defined by Biolink; otherwise use the generic form to remain valid and extensible.
 
-### Taxon Modeling
-- Taxon information is recorded on subject nodes (`in_taxon`) using `NCBITaxon:` CURIEs.
-- Taxon is not set on associations.
-
-Rationale: The specific gene→GO association class does not carry the taxon mixin; node-level modeling preserves species context without violating Biolink constraints.
-
 ### Provenance
 - Primary knowledge source: `infores:goa`
 - Aggregator knowledge source: `infores:biolink`
@@ -91,7 +84,7 @@ Note: The RIG lists a target infores identifier for produced files (`translator-
 
 ### Operational Characteristics
 - Record-by-record transformation for memory efficiency and fault isolation.
-- Deterministic identifier normalization: DB_Object_IDs are CURIE-formed with DB prefix when missing; GO IDs are used directly; taxon identifiers are normalized to `NCBITaxon:`.
+- Deterministic identifier normalization: DB_Object_IDs are CURIE-formed with DB prefix when missing; GO IDs are used directly.
 
 ### Outputs
 - Nodes file: `goa_nodes.jsonl`

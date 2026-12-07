@@ -1,19 +1,26 @@
 """
 Tests of HPOA Utils methods
 """
-
-from typing import Optional
-
 import pytest
 
+import koza
+
+from biolink_model.datamodel.pydanticmodel_v2 import RetrievalSource
+
+from koza.io.writer.writer import KozaWriter
+from koza.transform import Mappings
+
+from tests.unit.ingests import MockKozaTransform, MockKozaWriter
 
 from translator_ingest.ingests.hpoa.phenotype_ingest_utils import (
+    get_hpoa_association_sources,
     FrequencyHpoTerm,
     Frequency,
     get_frequency_hpo_term,
     map_percentage_frequency_to_hpo_term,
     phenotype_frequency_to_hpo_term,
 )
+
 
 #
 # Removing unit test since HPO versioning is via
@@ -28,6 +35,13 @@ from translator_ingest.ingests.hpoa.phenotype_ingest_utils import (
 #     version = ghr.get_latest_version()
 #     assert version is not None and vre.match(version)
 #
+
+
+@pytest.fixture(scope="package")
+def mock_koza_transform_u() -> koza.KozaTransform:
+    writer: KozaWriter = MockKozaWriter()
+    mappings: Mappings = {}
+    return MockKozaTransform(extra_fields={}, writer=writer, mappings=mappings)
 
 
 def test_get_hpo_term():
@@ -49,7 +63,7 @@ def test_get_hpo_term():
         (100, FrequencyHpoTerm(curie="HP:0040280", name="Obligate", lower=100, upper=100)),
     ],
 )
-def test_map_percentage_frequency_to_hpo_term(query: tuple[int, Optional[FrequencyHpoTerm]]):
+def test_map_percentage_frequency_to_hpo_term(query: tuple[int, FrequencyHpoTerm | None]):
     assert map_percentage_frequency_to_hpo_term(query[0]) == query[1]
 
 
@@ -155,6 +169,23 @@ def test_invalid_query_to_map_percentage_frequency_to_hpo_term(query: int):
         ),
     ],
 )
-def test_phenotype_frequency_to_hpo_term(query: Optional[str], frequency: Optional[Frequency]):
-    result: Optional[Frequency] = phenotype_frequency_to_hpo_term(query)
+def test_phenotype_frequency_to_hpo_term(
+    mock_koza_transform_u: koza.KozaTransform,
+    query: str | None,
+    frequency: Frequency | None
+):
+    result: Frequency | None = phenotype_frequency_to_hpo_term(mock_koza_transform_u,query)
     assert result == frequency
+
+def test_decipher_resolution():
+    sources: list[RetrievalSource] = \
+        get_hpoa_association_sources(
+            source_id="DECIPHER:16",
+            source_record_url_type="disease",
+            source_record_id="DECIPHER:16"
+        )
+    assert any(
+        s.resource_id == "infores:decipher" and 
+        s.resource_role == "supporting_data_source"
+        for s in sources
+    ), "DECIPHER not added as supporting_data_source infores"

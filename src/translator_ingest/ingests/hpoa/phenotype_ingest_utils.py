@@ -1,57 +1,126 @@
 """
 HPOA processing utility methods
 """
-from typing import Optional
-from loguru import logger
+from urllib.parse import quote_plus
+
+import koza
 from pydantic import BaseModel
-from biolink_model.datamodel.pydanticmodel_v2 import RetrievalSource
+
+from biolink_model.datamodel.pydanticmodel_v2 import RetrievalSource, AgentTypeEnum
+
 from translator_ingest.util.biolink import build_association_knowledge_sources
 from translator_ingest.util.biolink import  (
     INFORES_MEDGEN,
     INFORES_OMIM,
     INFORES_ORPHANET,
-    INFORES_DECIFER,
+    INFORES_DECIPHER,
     INFORES_HPOA
 )
 
-HPOA_MEDGEN_OMIM_SOURCES = build_association_knowledge_sources(primary=INFORES_HPOA, supporting=[INFORES_MEDGEN, INFORES_OMIM])
-HPOA_OMIM_SOURCES = build_association_knowledge_sources(primary=INFORES_HPOA, supporting=[INFORES_OMIM])
-HPOA_ORPHANET_SOURCES = build_association_knowledge_sources(primary=INFORES_HPOA, supporting=[INFORES_ORPHANET])
-HPOA_DECIPHER_SOURCES = build_association_knowledge_sources(primary=INFORES_HPOA, supporting=[INFORES_DECIFER])
+HPOA_BROWSE_ENDPOINT = "https://hpo.jax.org/browse/{type}/{identifier}"
+
+def get_hpoa_source_record_url(
+    source_record_url_type: str,
+    source_record_id: str
+) -> str:
+    """
+    Generates the source record url for a particular HPOA ingest context.
+    :param source_record_url_type: is either "disease", "gene" or "medgen"
+    :param source_record_id: object identifier for the target source_record_url
+    :return: str, constructed source_record_url
+    """
+    #
+    # source_record_urls, for each use case:
+    #
+    # disease-to-phenotype:
+    #      "https://hpo.jax.org/browse/disease/{disease_id}"
+    #
+    # genes-to-disease:
+    #      # some genes which don't resolve to any phenotypes may need to point to
+    #         "https://www.ncbi.nlm.nih.gov/medgen/?term={urlencoded(disease_id)}"
+    #      # otherwise:
+    #          "https://hpo.jax.org/browse/gene/{gene_id}" or "https://hpo.jax.org/browse/disease/{disease_id}"
+    #
+    # gene-to-phenotype:
+    #      "https://hpo.jax.org/browse/gene/{gene_id}"
+    #
+    identifier = quote_plus(source_record_id)
+
+    if source_record_url_type in ["disease", "gene"]:
+        return f"https://hpo.jax.org/browse/{source_record_url_type}/{identifier}"
+
+    elif source_record_url_type == "medgen":
+        return f"https://www.ncbi.nlm.nih.gov/medgen/?term={identifier}"
+
+    raise RuntimeError(f"Unrecognized source_record_url_type: '{source_record_url_type}'?")
 
 
-def get_hpoa_association_sources(source_id: str) -> list[RetrievalSource]:
+def get_hpoa_association_sources(
+    source_id: str,
+    source_record_url_type: str,
+    source_record_id: str
+) -> list[RetrievalSource]:
     """
     The primary knowledge source may either be inferred from the 'source' string
     matching a characteristic port of a HPOA-coded record['source'] encoded URI
     or from the CURIE namespace of a 'source' string, which is a disease identifier.
 
     :param source_id: HPOA data field value encoding the primary knowledge source
-    :return: Union[list[RetrievalSource], list[str]] of source infores identifiers
+    :param source_record_url_type: is either "disease" or "gene"
+    :param source_record_id: object identifier for the target source_record_url
+    :return: list[RetrievalSource] of source infores identifiers
     """
+    source_record_url: str = get_hpoa_source_record_url(source_record_url_type, source_record_id)
+
     if "medgen" in source_id:
-        return HPOA_MEDGEN_OMIM_SOURCES
+        return build_association_knowledge_sources(
+            primary=(INFORES_HPOA,[source_record_url]),
+            supporting=[INFORES_MEDGEN, INFORES_OMIM]
+        )
 
     elif source_id.startswith("OMIM"):
-        return HPOA_OMIM_SOURCES
+        return build_association_knowledge_sources(
+            primary=(INFORES_HPOA,[source_record_url]),
+            supporting=[INFORES_OMIM]
+        )
 
     elif "orphadata" in source_id or source_id.startswith("ORPHA") or "orpha" in source_id.lower():
-        return HPOA_ORPHANET_SOURCES
+        return build_association_knowledge_sources(
+            primary=(INFORES_HPOA,[source_record_url]),
+            supporting=[INFORES_ORPHANET]
+        )
 
     elif source_id.startswith("DECIPHER"):
-        return HPOA_DECIPHER_SOURCES
+        return build_association_knowledge_sources(
+            primary=(INFORES_HPOA,[source_record_url]),
+            supporting=[INFORES_DECIPHER]
+        )
 
     else:
-        raise ValueError(f"Unknown source '{source_id}' value, can't set the primary knowledge source")
+        raise ValueError(f"Unknown source '{source_id}' value, can't set the supporting data source")
 
 
 # Evidence Code translations - https://www.ebi.ac.uk/ols4/ontologies/eco
-evidence_to_eco: dict = {
-    "IEA": "ECO:0000501",  # "inferred from electronic annotation",
-    "PCS": "ECO:0006017",  # "published clinical study evidence",
-    "TAS": "ECO:0000304",  # "traceable author statement",
-    "ICE": "ECO:0006019",
-}  # "individual clinical experience evidence"
+_evidence_mappings: dict = {
+
+    # "inferred from electronic annotation"
+    "IEA": (["ECO:0000501"],AgentTypeEnum.text_mining_agent),
+
+    # "published clinical study evidence"
+    "PCS": (["ECO:0006017"],AgentTypeEnum.manual_agent),
+
+    # "traceable author statement"
+    "TAS": (["ECO:0000304"],AgentTypeEnum.manual_validation_of_automated_agent),
+
+    # "individual clinical experience evidence"
+    "ICE": (["ECO:0006019"],AgentTypeEnum.manual_agent)
+}
+
+def get_evidence_and_agent(evidence_tag: str | None) -> tuple[list[str]|None,AgentTypeEnum]:
+    if evidence_tag is None or evidence_tag not in _evidence_mappings:
+        return None, AgentTypeEnum.not_provided
+    else:
+        return _evidence_mappings[evidence_tag]
 
 # Sex (right now both all uppercase and all lowercase
 sex_format: dict = {"male": "male", "MALE": "male", "female": "female", "FEMALE": "female"}
@@ -66,8 +135,8 @@ class FrequencyHpoTerm(BaseModel):
 
     curie: str
     name: str
-    lower: float
-    upper: float
+    lower: float | int
+    upper: float | int
 
 
 class Frequency(BaseModel):
@@ -75,11 +144,11 @@ class Frequency(BaseModel):
     Converts fields to pydantic field declarations
     """
 
-    frequency_qualifier: Optional[str] = None
-    has_percentage: Optional[float] = None
-    has_quotient: Optional[float] = None
-    has_count: Optional[int] = None
-    has_total: Optional[int] = None
+    frequency_qualifier: str | None = None
+    has_percentage: float | int | None = None
+    has_quotient: float | int | None = None
+    has_count: int | None = None
+    has_total: int | None = None
 
 
 # HPO "HP:0040279": representing the frequency of phenotypic abnormalities within a patient cohort.
@@ -103,7 +172,7 @@ hpo_term_to_frequency: dict = {
 }  # Present in 0% of the cases.
 
 
-def get_frequency_hpo_term(hpo_id: str) -> FrequencyHpoTerm:
+def get_frequency_hpo_term(hpo_id: str) -> FrequencyHpoTerm | None:
     """
     :param hpo_id: Candidate "frequency" HPO ID to be looked up
     :return: FrequencyHpoTerm defined by the HPO ID (if available)
@@ -115,22 +184,22 @@ def get_frequency_hpo_term(hpo_id: str) -> FrequencyHpoTerm:
         raise ValueError(f"Invalid HPO ID: {hpo_id}")
 
 
-def map_percentage_frequency_to_hpo_term(percentage: Optional[float]) -> FrequencyHpoTerm:
+def map_percentage_frequency_to_hpo_term(percentage: float | None) -> FrequencyHpoTerm:
     """
     Map phenotypic percentage frequency to a corresponding HPO term corresponding to (HP:0040280 to HP:0040285).
 
-    :param percentage: The float number should be in range 0.0 to 100.0 (otherwise, returns None)
+    :param percentage: float | None, number should be in range 0.0 to 100.0 (otherwise, returns None)
     :return: FrequencyHpoTerm mapping onto the percentage range of the term definition
-    :raise ValueError: when percentage lies outside any valid FrequencyHpoTerm range
+    :raise ValueError: when the percentage lies outside any valid FrequencyHpoTerm range
     """
     if percentage is not None:
         for hpo_id, fht in hpo_term_to_frequency.items():
             if fht.lower <= round(percentage) <= fht.upper:
                 return fht
-    raise ValueError(f"Out-of-bound phenotypic frequency percentage: {percentage}")
+    raise ValueError(f"Out-of-bound phenotypic frequency percentage: {percentage or 'None'}")
 
 
-def phenotype_frequency_to_hpo_term(frequency_field: Optional[str]) -> Frequency:
+def phenotype_frequency_to_hpo_term(koza_transform: koza.KozaTransform, frequency_field: str | None) -> Frequency:
     """
     Maps a raw frequency field onto an HPO term, for consistency, since **phenotypes.hpoa** file field 8,
     which tracks phenotypic frequency, has variable values.   There are three allowed options for this field:
@@ -144,14 +213,15 @@ def phenotype_frequency_to_hpo_term(frequency_field: Optional[str]) -> Frequency
        with the specified disease were found to have the phenotypic abnormality referred to by the HPO term
        in question in the study referred to by the DB_Reference;
 
-        :param frequency_field: String raw frequency value in one of the three above forms
-        :return: Frequency containing the resolved FrequencyHpoTerm range and/or
-                 interpreted value (empty Frequency object, if not found)
+    :param koza_transform: koza.KozaTransform object
+    :param frequency_field: String raw frequency value in one of the three above forms
+    :return: Frequency containing the resolved FrequencyHpoTerm range and/or
+             interpreted value (empty Frequency object, if not found)
     """
-    quotient: Optional[float] = None
-    percentage: Optional[float] = None
-    has_count: Optional[int] = None
-    has_total: Optional[int] = None
+    quotient: float | int | None = None
+    percentage: float | int | None = None
+    has_count: int | None = None
+    has_total: int | None = None
     if frequency_field:
         try:
 
@@ -167,7 +237,10 @@ def phenotype_frequency_to_hpo_term(frequency_field: Optional[str]) -> Frequency
                     # assume a ratio
                     ratio_parts = frequency_field.split("/")
                     assert (
-                        len(ratio_parts) == 2
+                        len(ratio_parts) == 2 and
+                        ratio_parts[0].isdigit() and
+                        ratio_parts[1] is not None and
+                        ratio_parts[1].isdigit()
                     ), f"phenotype_frequency_to_hpo_term(): invalid frequency ratio '{frequency_field}'"
                     has_count = int(ratio_parts[0])
                     has_total = int(ratio_parts[1])
@@ -179,9 +252,10 @@ def phenotype_frequency_to_hpo_term(frequency_field: Optional[str]) -> Frequency
 
         except Exception as e:
             # the expected ratio is not recognized
-            logger.error(
+            koza_transform.log(
                 "phenotype_frequency_to_hpo_term(): invalid frequency field value "
-                + f"'{frequency_field}' of type {type(frequency_field)}, {type(e)} message: {e}"
+                + f"'{frequency_field}' of type {type(frequency_field).__name__}, {type(e).__name__} message: {e}",
+                level="ERROR"
             )
             return Frequency()
 
@@ -199,7 +273,7 @@ def phenotype_frequency_to_hpo_term(frequency_field: Optional[str]) -> Frequency
         return Frequency()
 
 
-def get_qualified_predicate(original_predicate: str) -> Optional[str]:
+def get_qualified_predicate(original_predicate: str) -> str | None:
     """
     Convert the association column into a Biolink Model predicate
     """

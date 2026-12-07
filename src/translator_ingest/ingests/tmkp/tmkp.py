@@ -8,8 +8,10 @@ Data is provided as individual gzipped KGX files:
 
 """
 
+import gzip
 import json
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Dict, List, Set, Tuple
 from loguru import logger
 from bmt.utils import parse_name
@@ -55,17 +57,17 @@ PREDICATE_REMAP = {
 
 MODIFIED_FORM = ChemicalOrGeneOrGeneProductFormOrVariantEnum.modified_form
 
-# Map TMKP attribute names to Biolink slot names
+# Source edge ids of text-mined treats edges that none of their supporting sentences support, as judged by a
+# typed-decision model (Jev) over every supporting sentence. How the list was made:
+# https://github.com/cbizon/tmkp-cleanup/tree/v1/treats
+JEV_DROPPED_EDGES_FILE = "tmkp_treats_jev_v3_dropped_edges.txt.gz"
+# TMKP edge ids aren't unique: a treats edge and a contributes_to edge for the same chemical and condition share an
+# id. The list only judges treats edges, so it applies only to these predicates.
+JEV_FILTERED_PREDICATES = frozenset({"biolink:treats_or_applied_or_studied_to_treat", "biolink:treats"})
+
+# Map TMKP attribute names to Biolink slot names.
 TMKP_TO_BIOLINK_SLOT_MAP = {
-    # Space case variations (from YAML serialization)
-    "has evidence count": "evidence_count",
-    "has confidence score": "has_confidence_score",
-    # Snake_case variations that need mapping
-    "has_evidence_count": "evidence_count",
-    "supporting_publications": "publications",
-    "supporting_document": "publications",
-    "tmkp_confidence_score": "has_confidence_score",
-    "semmed_agreement_count": "semmed_agreement_count",  # TMKP-specific, no Biolink equivalent
+    "extraction_confidence_score": "has_confidence_score",
 }
 
 # Track which unmapped attributes we've already warned about (to avoid log spam)
@@ -277,7 +279,25 @@ def get_latest_version() -> str:
     return "tmkp-2024-09-07"
 
 
-def parse_attributes(attributes: List[Dict[str, Any]], association: Association) -> None:
+def load_dropped_edge_ids(path: Path) -> frozenset[str]:
+    """
+    Load the source edge ids to drop: a gzipped text file with one TMKP edge id per line.
+
+    Args:
+        path: Path to the gzipped id list.
+
+    Returns:
+        Frozen set of edge ids.
+    """
+    with gzip.open(path, "rt") as f:
+        return frozenset(line.strip() for line in f if line.strip())
+
+
+def parse_attributes(
+    attributes: List[Dict[str, Any]],
+    association: Association,
+    protected_slots: frozenset[str] = frozenset(),
+) -> None:
     """
     Parse attribute objects and populate the association with supporting studies and knowledge sources.
 
@@ -288,6 +308,11 @@ def parse_attributes(attributes: List[Dict[str, Any]], association: Association)
     - has_supporting_studies: Dict of Study objects containing TextMiningStudyResult objects
     - sources: Knowledge source attribution built from attribute data or defaults
     - Any other direct attributes found in the attribute list
+
+    :param attributes: Parsed '_attributes' objects from a TMKP edge record.
+    :param association: The association to mutate in place.
+    :param protected_slots: Slot names the caller has already determined. Source attributes
+        of the same name are ignored rather than overwriting the computed value.
     """
     text_mining_results: List[TextMiningStudyResult] = []
     primary_source = None
@@ -315,7 +340,10 @@ def parse_attributes(attributes: List[Dict[str, Any]], association: Association)
 
                 if nested_type == "biolink:supporting_text":
                     tm_result.supporting_text = [nested_value] if nested_value else []
-                elif nested_type == "biolink:supporting_document":
+                elif nested_type == "biolink:publications":
+                    # Per-evidence provenance: the document this supporting_text came from.
+                    # Distinct from the edge-level 'biolink:publications' attribute, which
+                    # aggregates these across all evidence items.
                     tm_result.xref = [_normalize_publication_id(nested_value)] if nested_value else []
                 elif nested_type == "biolink:supporting_text_located_in":
                     tm_result.supporting_text_section_type = nested_value
@@ -347,19 +375,23 @@ def parse_attributes(attributes: List[Dict[str, Any]], association: Association)
             else:
                 supporting_sources.append(value)
 
+        elif slot_name in protected_slots:
+            # ingest already set this slot; the source value should not overwrite it.
+            continue
+
         elif hasattr(association, slot_name):
             setattr(association, slot_name, value)
 
         elif slot_name in TMKP_TO_BIOLINK_SLOT_MAP:
             biolink_slot = TMKP_TO_BIOLINK_SLOT_MAP[slot_name]
             if hasattr(association, biolink_slot):
-                if biolink_slot == "publications":
-                    raw_pubs = value.split("|") if isinstance(value, str) else (value or [])
-                    new_pubs = [_normalize_publication_id(p) for p in raw_pubs]
-                    existing = getattr(association, biolink_slot) or []
-                    setattr(association, biolink_slot, existing + new_pubs)
-                else:
-                    setattr(association, biolink_slot, value)
+                setattr(association, biolink_slot, value)
+            elif biolink_slot not in _warned_unmapped_attrs:
+                logger.warning(
+                    f"TMKP attribute '{attr_type}' is mapped to '{biolink_slot}', which is "
+                    f"not a slot on {type(association).__name__} - value dropped"
+                )
+                _warned_unmapped_attrs.add(biolink_slot)
 
         elif attr_type and attr_type not in _warned_unmapped_attrs:
             # Log warning for truly unrecognized attributes (only once per attribute type)
@@ -409,6 +441,21 @@ def transform_tmkp_node(koza_transform: koza.KozaTransform, record: Dict[str, An
     return KnowledgeGraph(nodes=[node])
 
 
+@koza.on_data_begin(tag="edges")
+def on_data_begin_edges(koza_transform: koza.KozaTransform) -> None:
+    """Load the ids of treats edges whose supporting text doesn't support them, and start the drop count."""
+    path = Path(koza_transform.input_files_dir) / JEV_DROPPED_EDGES_FILE
+    koza_transform.state["jev_dropped_edge_ids"] = load_dropped_edge_ids(path)
+    koza_transform.state["jev_dropped_edge_count"] = 0
+    logger.info(f"Loaded {len(koza_transform.state['jev_dropped_edge_ids'])} TMKP edge ids to drop from {path}")
+
+
+@koza.on_data_end(tag="edges")
+def on_data_end_edges(koza_transform: koza.KozaTransform) -> None:
+    """Report how many edges the Jev filter dropped."""
+    logger.info(f"Dropped {koza_transform.state['jev_dropped_edge_count']} TMKP edges listed in {JEV_DROPPED_EDGES_FILE}")
+
+
 @koza.transform_record(tag="edges")
 def transform_tmkp_edge(koza_transform: koza.KozaTransform, record: Dict[str, Any]) -> KnowledgeGraph | None:
     """Transform TMKP-edge records with attribute parsing."""
@@ -418,6 +465,11 @@ def transform_tmkp_edge(koza_transform: koza.KozaTransform, record: Dict[str, An
     relation = record.get("relation")
 
     if not all([subject_id, predicate, object_id]):
+        return None
+
+    # Drop treats edges that none of their supporting sentences support (see JEV_DROPPED_EDGES_FILE)
+    if predicate in JEV_FILTERED_PREDICATES and record.get("id") in koza_transform.state["jev_dropped_edge_ids"]:
+        koza_transform.state["jev_dropped_edge_count"] += 1
         return None
 
     # Validate subject/object prefixes match predicate domain/range constraints
@@ -469,7 +521,7 @@ def transform_tmkp_edge(koza_transform: koza.KozaTransform, record: Dict[str, An
     # Parse attributes JSON - this populates has_supporting_studies and sources on the association
     if attributes_json := record.get("_attributes"):
         attributes = json.loads(attributes_json)
-        parse_attributes(attributes, association)
+        parse_attributes(attributes, association, frozenset(assoc_kwargs))
     else:
         # No attributes - set default sources
         association.sources = TMKP_DEFAULT_SOURCES
