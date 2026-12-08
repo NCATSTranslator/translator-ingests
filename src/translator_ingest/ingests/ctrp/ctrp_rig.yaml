@@ -46,8 +46,8 @@ ingest_info:
   scope: >-
     Chemical-chemical correlations derived from post-QC CTRP v2.0 AUC measurements. Each
     pair compares the two compounds' AUC values only in cell-line experiments where both
-    compounds have measurements. Compound identifiers are resolved from CTRP compound
-    metadata through SMILES before the graph is emitted.
+    compounds have measurements. CTRP compound identifiers are mapped to PubChem CIDs or
+    InChIKeys using a mapping file generated from CTRP compound SMILES.
   relevant_files:
     - file_name: v20.data.curves_post_qc.txt
       location: https://portals.broadinstitute.org/ctrp.v2/
@@ -58,35 +58,35 @@ ingest_info:
     - file_name: CTRP v2.0 compound metadata file
       location: https://portals.broadinstitute.org/ctrp.v2/
       description: >-
-        CTRP compound metadata containing master_cpd_id and a SMILES representation, used
-        to resolve source compound records to Translator chemical identifiers. Confirm the
-        final downloaded file name and URL during implementation.
+        CTRP compound metadata containing master_cpd_id and a SMILES representation. The
+        CTRP_to_PubChemCID.txt mapping file derived from it supplies PubChem CIDs and
+        InChIKeys. Confirm the final downloaded file name and URL during implementation.
   included_content:
     - file_name: v20.data.curves_post_qc.txt
       included_records: >-
         Compound pairs with at least three shared cell-line AUC measurements and whose
-        robust-z Benjamini-Hochberg FDR-adjusted q-value meets the cutoff selected before
-        implementation. One unordered compound pair is calculated once.
+        robust-z Benjamini-Hochberg FDR-adjusted q-value is less than or equal to 0.05. One
+        unordered compound pair is calculated once.
       fields_used: experiment_id, master_cpd_id, area_under_curve
     - file_name: CTRP v2.0 compound metadata file
       included_records: >-
-        Compound records with a SMILES value that can be resolved to a Translator chemical
-        identifier and that participate in at least one retained correlation.
-      fields_used: master_cpd_id, SMILES
+        Compound records with a PubChem CID or InChIKey in the CTRP_to_PubChemCID.txt mapping
+        file and that participate in at least one retained correlation.
+      fields_used: cpdId, cid, inchikey
   filtered_content:
     - file_name: v20.data.curves_post_qc.txt
       filtered_records: >-
         Compound pairs with fewer than three shared AUC measurements, pairs whose Pearson
-        correlation cannot be calculated, and pairs that do not meet the selected
-        FDR-adjusted q-value cutoff.
+        correlation cannot be calculated, and pairs with an FDR-adjusted q-value greater
+        than 0.05.
       rationale: >-
         At least three shared observations are required for a meaningful Pearson
         correlation. The significance cutoff controls the volume of statistical
         associations and excludes correlations that are not robust enough for this ingest.
     - file_name: CTRP v2.0 compound metadata file
       filtered_records: >-
-        Compounds lacking SMILES, compounds whose SMILES cannot be mapped to a Translator
-        chemical identifier, and compounds not present in a retained correlation pair.
+        Compounds with neither a PubChem CID nor an InChIKey in the mapping file, and
+        compounds not present in a retained correlation pair.
       rationale: >-
         An emitted edge requires resolvable chemical endpoints; unmapped source identifiers
         cannot be safely exposed as normalized Translator chemical nodes.
@@ -96,9 +96,8 @@ ingest_info:
       pairs, transforms them with Fisher z, computes robust z-score p-values using the
       median absolute deviation, and applies Benjamini-Hochberg FDR correction.
     - >-
-      Select and document the FDR-adjusted q-value cutoff after assessing the distribution,
-      count, and utility of retained correlations. CTRP v1 reported significant connections
-      at q < 0.01, but that value has not yet been adopted for this v2.0 ingest.
+      The FDR-adjusted q-value cutoff is 0.05. CTRP v1 reported significant connections at
+      q < 0.01, but that stricter value was not adopted for this v2.0 ingest.
     - >-
       Consider retaining Pearson correlation, FDR-adjusted q-value, shared cell-line count,
       Fisher z statistic, slope, intercept, and RMSE as edge evidence/properties where
@@ -120,7 +119,7 @@ target_info:
         - infores:ctrp
       edge_properties:
         - biolink:has_confidence_score
-        - biolink:has_supporting_studies
+        - biolink:publications
       ui_explanation: >-
         CTRP measured both chemicals' AUC response profiles across a shared set of cancer
         cell lines. An automated analysis pipeline found a statistically significant
@@ -143,7 +142,7 @@ target_info:
         - infores:ctrp
       edge_properties:
         - biolink:has_confidence_score
-        - biolink:has_supporting_studies
+        - biolink:publications
       ui_explanation: >-
         CTRP measured both chemicals' AUC response profiles across a shared set of cancer
         cell lines. An automated analysis pipeline found a statistically significant
@@ -155,19 +154,18 @@ target_info:
   node_type_info:
     - node_category: biolink:ChemicalEntity
       source_identifier_types:
-        - SMILES
-      node_properties:
-        - biolink:name
-        - biolink:chemical_formula
-        - biolink:in_taxon
+        - PubChem CID
+        - InChIKey
+      node_properties: []
       additional_notes: >-
-        Source compounds are matched from their SMILES representations to normalized
-        Translator chemical identifiers. The final identifier namespaces and retained node
-        properties will be documented once the resolver and metadata file are selected.
+        Source compounds are mapped to PUBCHEM.COMPOUND identifiers using their PubChem CID
+        when available, falling back to INCHIKEY identifiers. Compounds with neither are
+        skipped. The mapping file CTRP_to_PubChemCID.txt was generated from CTRP compound
+        SMILES. About 64 of its 545 compounds lack a CID.
   additional_notes:
     - >-
-      Document the chemical identifier resolver, target identifier namespaces, mapping
-      coverage, and final node properties after implementing SMILES-based normalization.
+      Document the final node properties and the Biolink representation of the retained
+      correlation statistics after the first full run on the target environment.
     - >-
       Define the final Biolink representation for correlation coefficient, q-value,
       shared cell-line count, Fisher z statistic, regression coefficients, and RMSE.
