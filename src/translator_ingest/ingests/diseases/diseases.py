@@ -138,6 +138,10 @@ def knowledge_transform(koza: koza.KozaTransform, record: dict[str, Any]) -> Kno
             RetrievalSource(
                 id=INFORES_DISEASES,
                 resource_id=INFORES_DISEASES,
+                source_record_urls=[
+                    f"https://diseases.jensenlab.org/Entity?order=knowledge,textmining,experiments&knowledge=10&textmining=10&experiments=10&type1=9606&type2=-26&id1={record["protein_id"]}",
+                    f"https://diseases.jensenlab.org/Entity?order=knowledge,textmining,experiments&knowledge=10&textmining=10&experiments=10&type1=-26&type2=9606&id1={record["disease_id"]}"
+                ],
                 resource_role=ResourceRoleEnum.aggregator_knowledge_source,
                 upstream_resource_ids=[INFORES_MEDLINEPLUS],
             ),
@@ -153,6 +157,10 @@ def knowledge_transform(koza: koza.KozaTransform, record: dict[str, Any]) -> Kno
             RetrievalSource(
                 id=INFORES_DISEASES,
                 resource_id=INFORES_DISEASES,
+                source_record_urls=[
+                    f"https://diseases.jensenlab.org/Entity?order=knowledge,textmining,experiments&knowledge=10&textmining=10&experiments=10&type1=9606&type2=-26&id1={record["protein_id"]}",
+                    f"https://diseases.jensenlab.org/Entity?order=knowledge,textmining,experiments&knowledge=10&textmining=10&experiments=10&type1=-26&type2=9606&id1={record["disease_id"]}"
+                ],
                 resource_role=ResourceRoleEnum.aggregator_knowledge_source,
                 upstream_resource_ids=[INFORES_AMYCO],
             ),
