@@ -242,7 +242,7 @@ def transform_bindingdb_by_record(
     # Sources
     target_label = quote_plus(target_name)
     supporting_data_id = record[SUPPORTING_DATA_ID]
-    supporting_data: list[str] | None = [supporting_data_id] if supporting_data_id else None
+    supporting_data: list[ str | tuple[str, list[str]]] | None = [supporting_data_id] if supporting_data_id else None
     source_record_url: str = LINK_TO_LIGAND_TARGET_PAIR.format(monomerid=record[MONOMER_ID], enzyme=target_label)
     sources = build_association_knowledge_sources(
         primary=("infores:bindingdb",[source_record_url]),
