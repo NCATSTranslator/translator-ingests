@@ -15,8 +15,8 @@ readers:
       - disease_name
       - source_db
       - evidence_type
-      ## actually an int, but making this float to match text-mining's attribute later
-      - confidence_score: float
+      ## for knowledge subset, all values are int 
+      - confidence_score: int
     filters:
       ## remove rows when source_db == "UniProtKB-KW": ingest directly through that resource instead
       ## don't need to record stats on this
