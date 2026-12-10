@@ -35,5 +35,5 @@
 # for offline processing by the script in order to generate a Koza mapping file
 # which is committed to the repository for subsequent repeated pipeline access.
 #
-#- url: https://string-db.org/mapping_files/entrez/protein.aliases.v12.5.txt.gz
+#- url: https://string-db.org/mapping_files/entrez/protein.aliases.{version}.txt.gz
 #  local_name: protein.aliases.v12.5.txt.gz
