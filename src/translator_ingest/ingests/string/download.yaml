@@ -23,7 +23,7 @@
 #
 # STRING ↔ Entrez gene-ID mapping
 #
-# NOTE: mapping_files/entrez/all_organisms.entrez_2_string.tsv was deprecated after STRING release 2.0
+# NOTE: mapping_files/entrez/all_organisms.entrez_2_string.tsv was deprecated after STRING release 12.0
 #       The STRING team counseled use of the 'alias' file for the equivalent purpose
 #
 # A Koza mapping resource file is used to populate the 'equivalent_identifiers' slot
