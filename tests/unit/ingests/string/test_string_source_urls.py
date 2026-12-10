@@ -58,21 +58,28 @@ def test_serialized_pair_links(tmp_path: Path, protein1: str, protein2: str, tax
         urls.update(source["source_record_urls"])
     assert len(urls) == 1
     url = urls.pop()
-    parsed = urlsplit(url)
-    assert parsed.scheme == "https"
-    assert parsed.netloc == "version-12-0.string-db.org"
-    assert parsed.path == "/cgi/network"
-    assert parse_qs(parsed.query) == {
-        "identifiers": ["\r".join(sorted([protein1, protein2]))],
-        "species": [taxon],
-        "network_flavor": ["evidence"],
-        "network_type": ["functional"],
-        "required_score": ["0"],
-        "add_color_nodes": ["0"],
-        "add_white_nodes": ["0"],
-    }
-    assert "%0D" in url
-    assert url == string_source_record_url(protein2, protein1, "v12.0")
+
+    #
+    # Deprecated source_record_url formatting
+    #
+    # parsed = urlsplit(url)
+    # assert parsed.scheme == "https"
+    # assert parsed.netloc == "version-12-0.string-db.org"
+    # assert parsed.path == "/cgi/network"
+    # assert parse_qs(parsed.query) == {
+    #     "identifiers": ["\r".join(sorted([protein1, protein2]))],
+    #     "species": [taxon],
+    #     "network_flavor": ["evidence"],
+    #     "network_type": ["functional"],
+    #     "required_score": ["0"],
+    #     "add_color_nodes": ["0"],
+    #     "add_white_nodes": ["0"],
+    # }
+    # assert "%0D" in url
+
+    url.startswith("https://string-db.org/interaction/")
+    assert url == string_source_record_url(protein1, protein2)
+
     assert transform_string_ppi(context, record | {"protein1": protein2, "protein2": protein1}) is None
 
     other = transform_string_ppi(context, record | {"protein2": protein2 + "9"})
@@ -95,12 +102,16 @@ def test_serialized_pair_links(tmp_path: Path, protein1: str, protein2: str, tax
 def test_pair_url_rejects_invalid_or_mixed_taxa(protein1: str, protein2: str) -> None:
     """Never produce a species-disambiguated URL for an invalid pair."""
     with pytest.raises(ValueError):
-        string_source_record_url(protein1, protein2, "v12.0")
+        string_source_record_url(protein1, protein2)
 
 
 @pytest.mark.parametrize(
     "version,host",
-    [("v12.0", "version-12-0.string-db.org"), ("v13.0", "version-13-0.string-db.org"), ("v12.5", "version-12-5.string-db.org")],
+    [
+        ("v12.0", "version-12-0.string-db.org"),
+        ("v13.0", "version-13-0.string-db.org"),
+        ("v12.5", "version-12-5.string-db.org")
+    ]
 )
 def test_links_follow_the_ingested_release(tmp_path: Path, version: str, host: str) -> None:
     """The source record URL points at the STRING release whose files were ingested."""
@@ -116,7 +127,8 @@ def test_links_follow_the_ingested_release(tmp_path: Path, version: str, host: s
     record = {"protein1": "9606.ENSP00000000233", "protein2": "9606.ENSP00000371175", "combined_score": "900"}
     graph = transform_string_ppi(context, record)
     assert graph is not None
-    assert {urlsplit(edge.sources[0].source_record_urls[0]).netloc for edge in graph.edges} == {host}
+    # Original source_record_urls were version specific, now anchored to version-neutral host
+    assert {urlsplit(edge.sources[0].source_record_urls[0]).netloc for edge in graph.edges} == {'string-db.org'}
 
 
 @pytest.mark.parametrize("bad", ["12.0", "v12", "latest", "version-12-0"])

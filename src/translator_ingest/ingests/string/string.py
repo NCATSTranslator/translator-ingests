@@ -153,9 +153,7 @@ def transform_string_ppi(
         equivalent_identifiers=object_equivalents,
     )
 
-    source_record_url = string_source_record_url(
-        record["protein1"], record["protein2"], koza_transform.state["string_version"]
-    )
+    source_record_url = string_source_record_url(record["protein1"], record["protein2"])
     edges = [
         make_string_ppi_edge(
             subject_id, pred, score, object_id,

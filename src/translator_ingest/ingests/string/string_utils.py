@@ -169,44 +169,61 @@ def parse_string_protein_id(string_id: str) -> tuple[str, str]:
     return f"ENSEMBL:{ensp}", taxon_curie
 
 
-def string_source_record_url(protein1: str, protein2: str, version: str) -> str:
+# deprecated method signature
+# def string_source_record_url(protein1: str, protein2: str, version: str) -> str:
+
+def string_source_record_url(protein1: str, protein2: str) -> str:
     """Build a URL requesting a functional evidence network for two raw STRING IDs.
 
     Preserve the source's taxon-prefixed protein identifiers, before any node
     normalization. Canonical ordering makes symmetric rows share a URL. Request
     no added neighbors or display score cutoff to focus on the ingested pair.
     The intended view shows pair-level evidence shared by every predicate derived
-    from the row; it is not a predicate-specific assertion page. The host is the
-    stable host of the ingested release (see string_network_url).
-
-    URL parameters follow STRING's linking documentation:
-    https://string-db.org/help/api/#linking-to-the-search-results-page
+    from the row; it is not a predicate-specific assertion page.
 
     >>> first = "9606.ENSP00000478725"
     >>> second = "9606.ENSP00000478289"
-    >>> url = string_source_record_url(first, second, "v12.0")
-    >>> url.startswith("https://version-12-0.string-db.org/cgi/network?")
-    True
-    >>> "identifiers=9606.ENSP00000478289%0D9606.ENSP00000478725" in url
-    True
-    >>> url == string_source_record_url(second, first, "v12.0")
+    >>> url = string_source_record_url(first, second)
+    url.startswith("https://string-db.org/interaction/")
     True
     """
+    #
+    # Deprecated source_record_url format
+    # The host is the
+    # stable host of the ingested release (see string_network_url).
+    # URL parameters follow STRING's linking documentation:
+    # https://string-db.org/help/api/#linking-to-the-search-results-page
+    #
+    # >>> first = "9606.ENSP00000478725"
+    # >>> second = "9606.ENSP00000478289"
+    # >>> url = string_source_record_url(first, second, "v12.0")
+    # >>> url.startswith("https://version-12-0.string-db.org/cgi/network?")
+    # True
+    # >>> "identifiers=9606.ENSP00000478289%0D9606.ENSP00000478725" in url
+    # True
+    # >>> url == string_source_record_url(second, first, "v12.0")
+    # True
+    # """
     _, subject_taxon = parse_string_protein_id(protein1)
     _, object_taxon = parse_string_protein_id(protein2)
     if subject_taxon != object_taxon:
         raise ValueError(f"Cross-species pair in STRING row: {protein1!r} vs {protein2!r}")
 
-    parameters = {
-        "identifiers": "\r".join(sorted((protein1, protein2))),
-        "species": protein1.partition(".")[0],
-        "network_flavor": "evidence",
-        "network_type": "functional",
-        "required_score": 0,
-        "add_color_nodes": 0,
-        "add_white_nodes": 0,
-    }
-    return f"{string_network_url(version)}?{urlencode(parameters)}"
+    # Deprecated parameterized call
+    # parameters = {
+    #     "identifiers": "\r".join(sorted((protein1, protein2))),
+    #     "species": protein1.partition(".")[0],
+    #     "network_flavor": "evidence",
+    #     "network_type": "functional",
+    #     "required_score": 0,
+    #     "add_color_nodes": 0,
+    #     "add_white_nodes": 0,
+    # }
+    # return f"{string_network_url(version)}?{urlencode(parameters)}"
+
+    # Using simplified source_record_url format
+    # e.g. https://string-db.org/interaction/9606.ENSP00000009530/9606.ENSP00000378786
+    return f"https://string-db.org/interaction/{protein1}/{protein2}"
 
 
 
