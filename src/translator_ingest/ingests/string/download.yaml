@@ -31,9 +31,12 @@
 # offline prior to ingest pipeline execution, by a script "string_2_entrez_map.py"
 # (located under "../src/translator_ingest/ingests/string/maps/") that filters
 # this file by SUPPORTED_TAXA to only cover human, mouse, and rat entries.
-# The input data file is currently manually downloaded (not automatically, by Koza)
-# for offline processing by the script in order to generate a Koza mapping file
-# which is committed to the repository for subsequent repeated pipeline access.
+#
+# The input data file currently needs to be manually (not automatically, by Koza)
+# downloaded into the "../src/translator_ingest/ingests/string/maps" directory
+# then renamed to remove the version number (local_name below). The script is then
+# executed offline from the command line, in order to generate the Koza mapping file
+# to be committed to the repository for subsequent access by the ingest pipeline.
 #
 #- url: https://string-db.org/mapping_files/entrez/protein.aliases.{version}.txt.gz
-#  local_name: protein.aliases.v12.5.txt.gz
+#  local_name: protein.aliases.txt.gz
