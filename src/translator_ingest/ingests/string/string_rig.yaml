@@ -51,8 +51,8 @@ source_info:
     data_formats:
       - tsv  # conformance: was 'TSV (gzip), space-delimited'
     data_versioning_and_releases: >-
-      STRING uses dotted version numbers (currently v12.0). The version is published at
-      https://string-db.org/api/json/version and is embedded in download URLs (e.g. "protein.links.v12.0/").
+      STRING uses dotted version numbers (currently v12.5 as of December 2026). The version is published at
+      https://string-db.org/api/json/version and is embedded in download URLs (e.g. "protein.links.{version}/").
       "get_latest_version()" resolves the version dynamically from this endpoint.
     source_status:
       maintained_regular_updates
@@ -89,8 +89,8 @@ ingest_info:
       share this evidence page; it does not automatically select the channel responsible for a predicate.
       Store the original query URL, never a redirected pollingId/sessionId URL.
     relevant_files:
-      - file_name: 9606.protein.links.full.v12.0.txt.gz
-        location: https://stringdb-downloads.org/download/protein.links.full.v12.0/
+      - file_name: 9606.protein.links.full.{version}.txt.gz
+        location: https://stringdb-downloads.org/download/protein.links.full.{version}/
         description: >-
           Human protein–protein interaction file, full variant (~154 MB gzipped, ~2x the 3-column .links file).
           16 space-delimited columns: protein1, protein2, 7 evidence channels (neighborhood, fusion, cooccurence,
@@ -99,27 +99,27 @@ ingest_info:
           We use the .full variant because per-channel subscores drive channel-specific edges and score properties.
           Mouse and rat also ingested in the same way; all three PPI files are processed by a single "string_ppi"
           tagged reader.
-      - file_name: 10090.protein.links.full.v12.0.txt.gz
-        location: https://stringdb-downloads.org/download/protein.links.full.v12.0/
+      - file_name: 10090.protein.links.full.{version}.txt.gz
+        location: https://stringdb-downloads.org/download/protein.links.full.{version}/
         description: >-
           Mouse (Mus musculus) protein–protein interaction file, full variant (~140 MB gzipped).
           Same 16-column shape as human.
-      - file_name: 10116.protein.links.full.v12.0.txt.gz
-        location: https://stringdb-downloads.org/download/protein.links.full.v12.0/
+      - file_name: 10116.protein.links.full.{version}.txt.gz
+        location: https://stringdb-downloads.org/download/protein.links.full.{version}/
         description: >-
           Rat (Rattus norvegicus) protein–protein interaction file, full variant (~139 MB gzipped).
           Same 16-column shape as human.
-      - file_name: all_organisms.entrez_2_string.tsv
-        location: https://string-db.org/mapping_files/entrez/
+      - file_name: protein.aliases.{version}.txt.gz
+        location: https://stringdb-downloads.org/download/
         description: >-
-          Universal STRING to Entrez gene-ID mapping (~285 MB uncompressed, all STRING species in one file).
-          Three tab-separated columns: NCBI taxid, Entrez gene ID, STRING protein ID. Loaded once at transform start
-          via "on_data_begin" and used to populate "equivalent_identifiers" on Protein nodes with their NCBIGene
-          equivalents. Filtered to "SUPPORTED_TAXA" at load time so resident memory stays bounded.
-          Not iterated by the reader; loaded as an auxiliary lookup file via "koza.input_files_dir".
-          Same source file used by Monarch's STRING ingest.
+          STRING protein aliases file (~3.5 GB gzipped, all STRING species in one file). Three tab-separated
+          columns: STRING protein ID (prefixed by NCBI taxid), alias, alias source. Processed offline by the
+          "maps/string_2_entrez_map.py" script, which harvests the raw Entrez gene IDs of the "UniProt_DR_GeneID"
+          and "KEGG_GENEID" source entries for "SUPPORTED_TAXA" into the committed "maps/string_2_entrez.tsv" Koza mapping file,
+          used to populate "equivalent_identifiers" on Protein nodes with their NCBIGene equivalents.
+          Replaces the legacy "all_organisms.entrez_2_string.tsv" mapping file, which STRING has deprecated.
     included_content:
-      - file_name: "{NCBI Taxon ID}.protein.links.full.v12.0.txt.gz" # (9606 / 10090 / 10116)
+      - file_name: "{NCBI Taxon ID}.protein.links.full.{version}.txt.gz" # (9606 / 10090 / 10116)
         included_records: >-
           Rows where combined_score > 700 (STRING's high-confidence cutoff). Symmetric duplicates
           (each unordered pair appears in both p1→p2 and p2→p1 form) are deduplicated on the sorted-pair key
@@ -132,19 +132,19 @@ ingest_info:
           coexpression channel score drives the conditional coexpressed_with edge and is stored as
           "stringdb_coexpression_score".
     filtered_content:
-      - file_name: "{NCBI Taxon ID}.protein.links.full.v12.0.txt.gz" # (all three taxa)
+      - file_name: "{NCBI Taxon ID}.protein.links.full.{version}.txt.gz" # (all three taxa)
         filtered_records: >-
           Rows with combined_score <= 700 are excluded.
         rationale: >-
           STRING's high-confidence cutoff (0.70). Below this level, the calibrated evidence score is insufficient
           to assert even a general functional association. Raised from the prior 500 (medium-confidence) threshold
           following the 2026-07-17 call decision to restrict to high-confidence functional associations.
-      - file_name: "{NCBI Taxon ID}.protein.links.full.v12.0.txt.gz" # (all three taxa)
+      - file_name: "{NCBI Taxon ID}.protein.links.full.{version}.txt.gz" # (all three taxa)
         filtered_records: >-
           Symmetric duplicate rows (the second occurrence of any unordered protein pair per edge type).
         rationale: >-
           STRING lists each interaction in both directions. We emit one undirected edge per pair per edge type.
-      - file_name: "{NCBI Taxon ID}.protein.links.full.v12.0.txt.gz" # (all three taxa)
+      - file_name: "{NCBI Taxon ID}.protein.links.full.{version}.txt.gz" # (all three taxa)
         filtered_records: >-
           The neighborhood, fusion, cooccurence, homology, database, and textmining channels are not used to
           generate separate edges in the current iteration.
@@ -169,7 +169,7 @@ ingest_info:
           is a one-line code change plus a download URL and a reader file entry. Note that non-vertebrate species
           may use protein ID schemes other than ENSEMBL (e.g. yeast uses ORF names like "YAL001C"); the parser
           would accept them but downstream NodeNormalizer coverage should be probed first.
-        relevant_files: "{NCBI Taxon ID}.protein.links.full.v12.0.txt.gz"
+        relevant_files: "{NCBI Taxon ID}.protein.links.full.{version}.txt.gz"
       - category: edge_content
         consideration: >-
           Text mining channel discounting / score recomputation. STRING's combined_score incorporates the textmining
@@ -179,7 +179,7 @@ ingest_info:
           iteration could investigate re-computing scores with textmining down-weighted or excluded, using STRING's
           published scoring algorithm (Bayesian channel integration), and compare the resulting association set
           against the current output to assess the impact on edge quality.
-        relevant_files: "{NCBI Taxon ID}.protein.links.full.v12.0.txt.gz"
+        relevant_files: "{NCBI Taxon ID}.protein.links.full.{version}.txt.gz"
       - category: edge_property_content
         consideration: >-
           Surface per-channel subscores as edge properties (not just predicate-driving signals). The channel
@@ -187,13 +187,13 @@ ingest_info:
           see the actual COEXPRESSION/EXPERIMENTS/TEXTMINING numbers. Attach them as ``biolink:Attribute``
           instances on each edge, named after the channel. The data is already in the ``.full`` file we read;
           this is a transform-only change.
-        relevant_files: "{taxid}.protein.links.full.v12.0.txt.gz (already ingested)"
+        relevant_files: "{taxid}.protein.links.full.{version}.txt.gz (already ingested)"
       - category: node_property_content  # conformance: was 'node_content'
         consideration: >-
-          Ingest "protein.aliases.v12.0.txt.gz" to populate node "name" and "synonym" properties. Currently nodes
+          Ingest "protein.aliases.{version}.txt.gz" to populate node "name" and "synonym" properties. Currently nodes
           carry only the ENSEMBL ID as their identifier; biolink validation flags this with INFO-level missing
           recommended name warnings on every node.
-        relevant_files: 9606.protein.info.v12.0.txt.gz, 9606.protein.aliases.v12.0.txt.gz
+        relevant_files: 9606.protein.info.{version}.txt.gz, 9606.protein.aliases.{version}.txt.gz
     additional_notes:
       - >
         Current scope: STRING protein–protein functional associations for human, mouse, and rat. Three edge types
@@ -255,9 +255,9 @@ target_info:
           "physically_interacts_with fallback" pattern, which overclaimed physical binding for rows whose
           dominant evidence was textmining or co-occurrence.
         source_files:
-          - 9606.protein.links.full.v12.0.txt.gz
-          - 10090.protein.links.full.v12.0.txt.gz
-          - 10116.protein.links.full.v12.0.txt.gz
+          - 9606.protein.links.full.{version}.txt.gz
+          - 10090.protein.links.full.{version}.txt.gz
+          - 10116.protein.links.full.{version}.txt.gz
       - subject_categories:
           - biolink:Protein
         predicates:
@@ -295,9 +295,9 @@ target_info:
           direct physical binding between the two proteins has been demonstrated experimentally.
           The 'stringdb_experimental_score' captures the calibrated STRING experiments channel score for this pair.
         source_files:
-          - 9606.protein.links.full.v12.0.txt.gz
-          - 10090.protein.links.full.v12.0.txt.gz
-          - 10116.protein.links.full.v12.0.txt.gz
+          - 9606.protein.links.full.{version}.txt.gz
+          - 10090.protein.links.full.{version}.txt.gz
+          - 10116.protein.links.full.{version}.txt.gz
       - subject_categories:
           - biolink:Protein
         predicates:
@@ -331,9 +331,9 @@ target_info:
           the two proteins' coding genes show consistently correlated expression across biological conditions.
           The 'stringdb_coexpression_score' captures the calibrated STRING coexpression channel score for this pair.
         source_files:
-          - 9606.protein.links.full.v12.0.txt.gz
-          - 10090.protein.links.full.v12.0.txt.gz
-          - 10116.protein.links.full.v12.0.txt.gz
+          - 9606.protein.links.full.{version}.txt.gz
+          - 10090.protein.links.full.{version}.txt.gz
+          - 10116.protein.links.full.{version}.txt.gz
     node_type_info:
       - node_category: biolink:Protein
         # Source identifier types reflect the canonical post-normalization identifier
@@ -342,7 +342,7 @@ target_info:
         # populates "equivalent_identifiers" with "NCBIGene" CURIEs from the
         # entrez_2_string mapping file. UniProtKB and PR equivalents are filled in
         # downstream by the Translator NodeNormalizer (~98.5% of human ENSPs resolve;
-        # the remainder are retired ENSEMBL IDs that STRING v12.0 still ships).
+        # the remainder are retired ENSEMBL IDs that STRING {version} still ships).
         source_identifier_types:
           - ENSEMBL
           - UniProtKB

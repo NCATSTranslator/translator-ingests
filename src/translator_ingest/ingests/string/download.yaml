@@ -20,16 +20,23 @@
   local_name: 10116.protein.links.full.txt.gz
 
 #
-# NOTE: for some reason, as of November 25th, after a version 2.5 release of STRING, the following file
-#       was unavailable on the web site. A local (temporary-to-permanent) workaround using an older version was coded.
 #
-# Universal STRING ↔ Entrez gene-ID mapping (all species, ~285 MB uncompressed).
-# Not iterated by the reader; loaded once at transform start via on_data_begin
-# to populate the 'equivalent_identifiers' slot on Protein nodes with their
-# NCBIGene equivalents. The transform filters this file by SUPPORTED_TAXA
-# at load time so the resident dict only carries human, mouse, and rat entries.
-# Matches the pattern used by Monarch's STRING ingest task.
+# STRING ↔ Entrez gene-ID mapping
 #
+# NOTE: mapping_files/entrez/all_organisms.entrez_2_string.tsv was deprecated after STRING release 12.0
+#       The STRING team counseled use of the 'alias' file for the equivalent purpose
 #
-#- url: https://string-db.org/mapping_files/entrez/all_organisms.entrez_2_string.tsv
-#  local_name: all_organisms.entrez_2_string.tsv
+# A Koza mapping resource file is used to populate the 'equivalent_identifiers' slot
+# on Protein nodes with their NCBIGene equivalents. This file is created
+# offline prior to ingest pipeline execution, by a script "string_2_entrez_map.py"
+# (located under "../src/translator_ingest/ingests/string/maps/") that filters
+# this file by SUPPORTED_TAXA to only cover human, mouse, and rat entries.
+#
+# The input data file currently needs to be manually (not automatically, by Koza)
+# downloaded into the "../src/translator_ingest/ingests/string/maps" directory
+# then renamed to remove the version number (local_name below). The script is then
+# executed offline from the command line, in order to generate the Koza mapping file
+# to be committed to the repository for subsequent access by the ingest pipeline.
+#
+#- url: https://string-db.org/mapping_files/entrez/protein.aliases.{version}.txt.gz
+#  local_name: protein.aliases.txt.gz
