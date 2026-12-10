@@ -2,6 +2,7 @@ import re
 import yaml
 from datetime import datetime, timezone
 from dataclasses import dataclass, field, fields, asdict
+from pathlib import Path
 from typing import Any, Dict
 
 from orion import KGXGraphMetadata, KGXKnowledgeSource
@@ -160,9 +161,9 @@ def to_translator_graph_metadata(graph_metadata: KGXGraphMetadata) -> Dict[str, 
     return translator_metadata
 
 
-def get_kgx_source_from_rig(source: str) -> KGXKnowledgeSource:
-    """Read a source's rig YAML file and create a KGXSource instance."""
-    rig_yaml_file = INGESTS_PARSER_PATH / source / f"{source}_rig.yaml"
+def get_kgx_source_from_rig(source: str, rig_path: Path | None = None) -> KGXKnowledgeSource:
+    """Read a committed RIG, or an explicit snapshot for a Tablassert passthrough source."""
+    rig_yaml_file = rig_path or INGESTS_PARSER_PATH / source / f"{source}_rig.yaml"
     if not rig_yaml_file.exists():
         raise FileNotFoundError(f"Rig YAML file not found for {source}")
 
