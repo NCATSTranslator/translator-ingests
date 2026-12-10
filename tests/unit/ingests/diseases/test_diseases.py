@@ -143,6 +143,7 @@ def test_knowledge_output(knowledge_output):
     assert isinstance(source2, RetrievalSource)
     assert source2.resource_id == INFORES_DISEASES
     assert source2.resource_role == ResourceRoleEnum.aggregator_knowledge_source
+    assert source2.source_record_urls
     ## nodes
     protein = [e for e in entities if isinstance(e, Protein)][0]
     assert protein.id == "ENSEMBL:ENSP00000016171"
@@ -168,6 +169,7 @@ def test_knowledge_output(knowledge_output):
     assert isinstance(source2, RetrievalSource)
     assert source2.resource_id == INFORES_DISEASES
     assert source2.resource_role == ResourceRoleEnum.aggregator_knowledge_source
+    assert source2.source_record_urls
     ## nodes
     protein = [e for e in entities if isinstance(e, Protein)][1]
     assert protein.id == "ENSEMBL:ENSP00000167586"
