@@ -1,0 +1,9 @@
+nodes:
+  url: https://huggingface.co/datasets/SkyeAv/multiomics-kp/resolve/main/{version}/MULTIOMICS_KP_{version}.nodes.ndjson
+  path: multiomics_kp_nodes.jsonl
+edges:
+  url: https://huggingface.co/datasets/SkyeAv/multiomics-kp/resolve/main/{version}/MULTIOMICS_KP_{version}.edges.ndjson
+  path: multiomics_kp_edges.jsonl
+rig:
+  url: https://huggingface.co/datasets/SkyeAv/multiomics-kp/resolve/main/{version}/MULTIOMICS_KP_{version}.RIG.yaml
+  path: multiomics_kp_rig.yaml
