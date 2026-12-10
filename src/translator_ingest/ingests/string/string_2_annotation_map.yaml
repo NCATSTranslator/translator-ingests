@@ -1,4 +1,4 @@
-name: "string-2-entrez"
+name: "string-2-annotation"
 
 metadata:
   description: >-
@@ -10,7 +10,7 @@ reader:
   format: "csv"  # actually, 'tsv'
 
   files:
-    - './maps/string_2_entrez.tsv'
+    - './maps/string_2_annotation.tsv'
 
   header_mode: "none"
 

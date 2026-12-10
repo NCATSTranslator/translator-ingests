@@ -114,8 +114,8 @@ ingest_info:
         description: >-
           STRING protein aliases file (~3.5 GB gzipped, all STRING species in one file). Three tab-separated
           columns: STRING protein ID (prefixed by NCBI taxid), alias, alias source. Processed offline by the
-          "maps/string_2_entrez_map.py" script, which harvests the raw Entrez gene IDs of the "UniProt_DR_GeneID"
-          and "KEGG_GENEID" source entries for "SUPPORTED_TAXA" into the committed "maps/string_2_entrez.tsv" Koza mapping file,
+          "maps/string_2_annotation.py" script, which harvests the raw Entrez gene IDs of the "UniProt_DR_GeneID"
+          and "KEGG_GENEID" source entries for "SUPPORTED_TAXA" into the committed "maps/string_2_annotation.tsv" Koza mapping file,
           used to populate "equivalent_identifiers" on Protein nodes with their NCBIGene equivalents.
           Replaces the legacy "all_organisms.entrez_2_string.tsv" mapping file, which STRING has deprecated.
     included_content:
@@ -193,7 +193,7 @@ ingest_info:
       - category: node_property_content  # conformance: was 'node_content'
         consideration: >-
           Use "protein.aliases.{version}.txt.gz" to populate node "name" and "synonym" properties. The
-          "maps/string_2_entrez_map.py" script already reads this file offline, but only to build the NCBIGene
+          "maps/string_2_annotation.py" script already reads this file offline, but only to build the NCBIGene
           equivalents. The ingest emits nodes without a name, and biolink validation flags this with INFO-level
           missing recommended name warnings on every node. Normalization supplies names downstream.
         relevant_files: 9606.protein.info.{version}.txt.gz, 9606.protein.aliases.{version}.txt.gz
@@ -306,7 +306,7 @@ target_info:
         # Source identifier types reflect the identifiers Protein nodes carry after
         # normalization. The ingest script itself emits "ENSEMBL" as the node id and
         # populates "equivalent_identifiers" with "NCBIGene" CURIEs from the
-        # "maps/string_2_entrez.tsv" Koza map, which is built from STRING's protein
+        # "maps/string_2_annotation.tsv" Koza map, which is built from STRING's protein
         # aliases file. The Translator NodeNormalizer resolves most nodes to NCBIGene
         # or UniProtKB (~98.5% of human ENSPs resolve; the remainder are retired
         # ENSEMBL IDs that STRING {version} still ships). The 2026-12-10 KGX summary

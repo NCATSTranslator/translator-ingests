@@ -28,7 +28,7 @@
 #
 # A Koza mapping resource file is used to populate the 'equivalent_identifiers' slot
 # on Protein nodes with their NCBIGene equivalents. This file is created
-# offline prior to ingest pipeline execution, by a script "string_2_entrez_map.py"
+# offline prior to ingest pipeline execution, by a script "string_2_annotation.py"
 # (located under "../src/translator_ingest/ingests/string/maps/") that filters
 # this file by SUPPORTED_TAXA to only cover human, mouse, and rat entries.
 #

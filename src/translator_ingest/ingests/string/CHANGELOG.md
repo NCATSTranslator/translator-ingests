@@ -8,13 +8,13 @@ without re-deriving the reasoning.
 ## 2026-12-10 — STRING→Entrez mapping sourced from `protein.aliases.txt.gz`
 
 STRING deprecated `all_organisms.entrez_2_string.tsv`, and the STRING team advised using the
-protein aliases file instead. `maps/string_2_entrez_map.py` now streams `protein.aliases.txt.gz`
+protein aliases file instead. `maps/string_2_annotation.py` now streams `protein.aliases.txt.gz`
 and keeps rows whose `source` is `UniProt_DR_GeneID` or `KEGG_GENEID`; the `alias` column of both
 holds the raw Entrez gene ID. `UniProt_DR_GeneID` alone covered 53,960 of the 58,715 proteins in the
 old mapping file, and every Entrez ID it gave was also in the old file. All 30 sampled missing pairs
 were present under `KEGG_GENEID`, so that source was added to recover the coverage.
 Rows are filtered to `SUPPORTED_TAXA` by the taxid prefix of `string_protein_id`. The output
-`maps/string_2_entrez.tsv` keeps the same format, so the Koza mapping and transform are unchanged.
+`maps/string_2_annotation.tsv` keeps the same format, so the Koza mapping and transform are unchanged.
 Duplicate Entrez IDs for the same protein are now dropped.
 
 ## 2026-11-19 — `functionally_associated_with` replaces `associated_with` + qualifier, final cutoffs
