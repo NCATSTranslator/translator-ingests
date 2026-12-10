@@ -1,0 +1,8 @@
+name: ctrp
+#
+# The CTRP archive contains multiple files; we bypass Koza's reader and directly
+# extract the needed member file in the @koza.prepare_data() decorated method of
+# the parser.
+#
+reader:
+  format: csv
