@@ -182,17 +182,20 @@ ingest_info:
         relevant_files: "{NCBI Taxon ID}.protein.links.full.{version}.txt.gz"
       - category: edge_property_content
         consideration: >-
-          Surface per-channel subscores as edge properties (not just predicate-driving signals). The channel
-          scores currently drive predicate + KL/AT selection and are then discarded; downstream consumers don't
-          see the actual COEXPRESSION/EXPERIMENTS/TEXTMINING numbers. Attach them as ``biolink:Attribute``
-          instances on each edge, named after the channel. The data is already in the ``.full`` file we read;
-          this is a transform-only change.
+          Surface the remaining per-channel subscores as edge properties. The combined, experiments and
+          coexpression scores are already attached as "stringdb_combined_score", "stringdb_experimental_score"
+          and "stringdb_coexpression_score" on the edge type each one drives. The other channel scores
+          (textmining, database, homology, cooccurence, fusion, neighborhood) feed only the combined_score,
+          and downstream consumers don't see them. Attach them as ``biolink:Attribute`` instances on the
+          functionally_associated_with edge, named after the channel. The data is already in the ``.full``
+          file we read; this is a transform-only change.
         relevant_files: "{taxid}.protein.links.full.{version}.txt.gz (already ingested)"
       - category: node_property_content  # conformance: was 'node_content'
         consideration: >-
-          Ingest "protein.aliases.{version}.txt.gz" to populate node "name" and "synonym" properties. Currently nodes
-          carry only the ENSEMBL ID as their identifier; biolink validation flags this with INFO-level missing
-          recommended name warnings on every node.
+          Use "protein.aliases.{version}.txt.gz" to populate node "name" and "synonym" properties. The
+          "maps/string_2_entrez_map.py" script already reads this file offline, but only to build the NCBIGene
+          equivalents. The ingest emits nodes without a name, and biolink validation flags this with INFO-level
+          missing recommended name warnings on every node. Normalization supplies names downstream.
         relevant_files: 9606.protein.info.{version}.txt.gz, 9606.protein.aliases.{version}.txt.gz
     additional_notes:
       - >
@@ -224,12 +227,6 @@ target_info:
           - biolink:functionally_associated_with
         object_categories:
           - biolink:Protein
-        qualifiers:
-          - property: biolink:species_context_qualifier
-            value_enumeration:
-              - NCBITaxon:9606
-              - NCBITaxon:10090
-              - NCBITaxon:10116
         edge_properties:
           - stringdb_combined_score
         knowledge_level:
@@ -238,12 +235,6 @@ target_info:
           - automated_agent
         primary_knowledge_sources:
           - "infores:string"
-        supporting_data_sources:
-          - "infores:kegg"
-          - "infores:reactome"
-          - "infores:ebi-complex-portal"  # https://www.ebi.ac.uk/complexportal/home
-          - "infores:metacyc"
-          - "infores:go"
         ui_explanation: >-
           Emitted for every protein pair whose STRING combined_score exceeds 700 (high-confidence cutoff).
           The functionally_associated_with predicate encodes STRING's core claim: these proteins
@@ -264,12 +255,6 @@ target_info:
           - biolink:directly_physically_interacts_with
         object_categories:
           - biolink:Protein
-        qualifiers:
-          - property: biolink:species_context_qualifier
-            value_enumeration:
-              - NCBITaxon:9606
-              - NCBITaxon:10090
-              - NCBITaxon:10116
         edge_properties:
           - stringdb_experimental_score
         knowledge_level:
@@ -280,19 +265,12 @@ target_info:
           - automated_agent
         primary_knowledge_sources:
           - "infores:string"
-        supporting_data_sources:
-          - "infore:biogrid"
-          - "infores:mint"    # https://mint.bio.uniroma2.it/
-          - "infores:dip"     # https://dip.doe-mbi.ucla.edu/dip/Main.cgi
-          - "infores:intact"  # https://www.ebi.ac.uk/intact/
-          - "infores:pdb"
-          - "infores:kegg"
         ui_explanation: >-
           Emitted in addition to the 'functionally_associated_with' edge when STRING's experiments channel
           score exceeds 750. The experiments
           channel aggregates wet-lab assays — yeast two-hybrid, co-immunoprecipitation, AP-MS, protein
           complementation — curated from BioGRID, IntAct, MINT, and DIP. A high experiments score indicates
-          direct physical binding between the two proteins has been demonstrated experimentally.
+          strong experimental support for an interaction between the two proteins.
           The 'stringdb_experimental_score' captures the calibrated STRING experiments channel score for this pair.
         source_files:
           - 9606.protein.links.full.{version}.txt.gz
@@ -304,12 +282,6 @@ target_info:
           - biolink:coexpressed_with
         object_categories:
           - biolink:Protein
-        qualifiers:
-          - property: biolink:species_context_qualifier
-            value_enumeration:
-              - NCBITaxon:9606
-              - NCBITaxon:10090
-              - NCBITaxon:10116
         edge_properties:
           - stringdb_coexpression_score
         knowledge_level:
@@ -318,11 +290,6 @@ target_info:
           - computational_model
         primary_knowledge_sources:
           - "infores:string"
-        supporting_data_sources:
-          - "infores:ncbi-geo"   # https://ncbi.nlm.nih.gov/geo/
-          - "infores:proteomehd" # https://proteomehd.net/
-          - "infores:hpa"        # https://www.proteinatlas.org/
-          - "infores:ebi-pride"  # https://www.ebi.ac.uk/pride/
         ui_explanation: >-
           Emitted in addition to the 'functionally_associated_with' edge when STRING's coexpression channel
           score exceeds 750. The coexpression channel
@@ -336,15 +303,18 @@ target_info:
           - 10116.protein.links.full.{version}.txt.gz
     node_type_info:
       - node_category: biolink:Protein
-        # Source identifier types reflect the canonical post-normalization identifier
-        # set on Protein nodes in the merged Translator graph (as seen on Automat's
-        # STRING-DB KP). The ingest script itself emits "ENSEMBL" as the node id and
+        # Source identifier types reflect the identifiers Protein nodes carry after
+        # normalization. The ingest script itself emits "ENSEMBL" as the node id and
         # populates "equivalent_identifiers" with "NCBIGene" CURIEs from the
-        # entrez_2_string mapping file. UniProtKB and PR equivalents are filled in
-        # downstream by the Translator NodeNormalizer (~98.5% of human ENSPs resolve;
-        # the remainder are retired ENSEMBL IDs that STRING {version} still ships).
+        # "maps/string_2_entrez.tsv" Koza map, which is built from STRING's protein
+        # aliases file. The Translator NodeNormalizer resolves most nodes to NCBIGene
+        # or UniProtKB (~98.5% of human ENSPs resolve; the remainder are retired
+        # ENSEMBL IDs that STRING {version} still ships). The 2026-12-10 KGX summary
+        # of normalized output had 28,548 NCBIGene, 18,469 UniProtKB and 58 ENSEMBL
+        # nodes. PR equivalents appear on Automat's STRING-DB KP.
         source_identifier_types:
           - ENSEMBL
+          - NCBIGene
           - UniProtKB
           - PR
         node_properties:
@@ -359,6 +329,19 @@ target_info:
             ingest pattern (Kevin Schaper, 2026-05) and the Translator NodeNormalizer's expectations, without
             forcing a gene-centric reshape of the graph. NodeNormalizer resolution verified at 98.5% (human),
             100% (mouse), 98% (rat) on sample probes.
+    future_considerations:
+      - category: qualifiers
+        consideration: >-
+          Add "biolink:species_context_qualifier" (NCBITaxon:9606, NCBITaxon:10090, NCBITaxon:10116) to all
+          three edge types. The transform does not set it yet; the taxon is carried only by each node's "in_taxon".
+      - category: other
+        consideration: >-
+          Record the databases behind each STRING evidence channel as "supporting_data_sources" on the edges.
+          The transform emits only "infores:string" as the primary knowledge source. Candidates:
+          functionally_associated_with: infores:kegg, infores:reactome, infores:ebi-complex-portal,
+          infores:metacyc, infores:go. directly_physically_interacts_with: infores:biogrid, infores:mint,
+          infores:dip, infores:intact, infores:pdb, infores:kegg. coexpressed_with: infores:ncbi-geo,
+          infores:proteomehd, infores:hpa, infores:ebi-pride.
 provenance_info:
     contributions:
       - "Kenneth Huellas-Bruskiewicz - ingest owner, code author"
