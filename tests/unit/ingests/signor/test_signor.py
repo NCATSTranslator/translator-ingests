@@ -14,6 +14,10 @@ from biolink_model.datamodel.pydanticmodel_v2 import (
     RetrievalSource,
     ResourceRoleEnum,
 )
+from koza.io.writer.writer import KozaWriter
+
+from translator_ingest.ingests.signor.signor import prepare, transform_ingest_all
+from tests.unit.ingests import MockKozaWriter, MockKozaTransform
 
 
 SIGNOR_SOURCES = [
@@ -128,3 +132,32 @@ def test_pydantic_roundtrip(fixture):
     dumped = obj.model_dump()
     restored = cls.model_validate(dumped)
     assert restored == obj
+
+
+# SIGNOR-281235 from the live SIGNOR export (2026-12-11): the first row seen with
+# MECHANISM "transcriptional activation", which previously raised NotImplementedError.
+TRANSCRIPTIONAL_ACTIVATION_ROW = {
+    "ENTITYA": "NFKB1", "ENTITYB": "CXCR4", "TYPEA": "protein", "TYPEB": "protein",
+    "IDA": "P19838", "IDB": "P61073", "EFFECT": "up-regulates quantity",
+    "MECHANISM": "transcriptional activation", "TAX_ID": "9606",
+    "CELL_DATA": "BTO:0000815", "TISSUE_DATA": "", "DIRECT": "YES", "SCORE": "0.306",
+    "SENTENCE": "NF-kB up-regulates the expression of CXCR4.", "PMID": "12690099",
+}
+
+
+def test_transcriptional_activation_is_mapped() -> None:
+    """A 'transcriptional activation' row transforms instead of raising; direction comes from EFFECT.
+
+    The regulates edge does not carry causal_mechanism_qualifier yet; #587 (issue #584) adds it.
+    """
+    writer: KozaWriter = MockKozaWriter()
+    koza_transform = MockKozaTransform(extra_fields=dict(), writer=writer, mappings=dict())
+    records = prepare(koza_transform, [TRANSCRIPTIONAL_ACTIVATION_ROW])
+    edges = [
+        edge
+        for graph in transform_ingest_all(koza_transform, records)
+        for edge in graph.edges
+    ]
+    regulates = [edge for edge in edges if isinstance(edge, GeneRegulatesGeneAssociation)]
+    assert len(regulates) == 1
+    assert regulates[0].object_direction_qualifier == DirectionQualifierEnum.upregulated
