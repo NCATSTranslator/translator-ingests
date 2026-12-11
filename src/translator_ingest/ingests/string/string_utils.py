@@ -32,7 +32,7 @@ SUPPORTED_TAXA: dict[str, str] = {
 STRING_ANNOTATION_MAP_NAME = "string-2-annotation"
 
 # Value columns of the "string-2-annotation" map, in their file order (after the
-# "string_id" key column). Multi-valued columns hold comma-separated values;
+# "string_id" key column). Multivalued columns hold comma-separated values;
 # columns without a value for a given protein are empty.
 STRING_ANNOTATION_COLUMNS: tuple[str, ...] = (
     "entrez_ids",  # comma-separated NCBIGene CURIEs
