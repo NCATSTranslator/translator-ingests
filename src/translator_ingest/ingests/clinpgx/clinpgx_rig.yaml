@@ -16,8 +16,9 @@ source_info:
       terms that the data is for research purposes and is not to be offered for
       sale as a commercial item. LICENSE.txt in all four archives states CC BY-SA 4.0
       as of CREATED_2026-11-05. The CREATED_2026-10-05 archives stated CC BY-NC-SA 4.0.
-      The upstream draft RIG's CC BY 4.0 claim does not match either. ShareAlike and
-      the added terms are under discussion in
+      The upstream draft RIG's CC BY 4.0 claim does not match either.
+      The Data Ingest WG (2026-12-08) found that CC BY-SA does not prevent Translator
+      use; how to advertise the requirement is left to governance. See
       https://github.com/IlyaLab/TranslatorPharcogenomicsKG/issues/17 and
       https://github.com/NCATSTranslator/translator-ingests/issues/578.
   data_access_locations:
@@ -54,6 +55,11 @@ ingest_info:
     - file_name: drugs.zip
       location: https://api.clinpgx.org/v1/download/file/data/drugs.zip
       description: drugs.tsv, overlapping the chemical table; conflicting mappings fail.
+    - file_name: guidelineAnnotations.json.zip
+      location: https://api.clinpgx.org/v1/download/file/data/guidelineAnnotations.json.zip
+      description: >-
+        One JSON file per guideline annotation (CPIC, DPWG, RNPGx, CPNDS and other bodies),
+        each listing its related genes and chemicals by ClinPGx accession.
   included_content:
     - file_name: relationships.tsv
       included_records: >-
@@ -62,6 +68,11 @@ ingest_info:
       fields_used: >-
         Entity1_id, Entity1_type, Entity2_id, Entity2_type, Association, Evidence, PMIDs.
         The gene and chemical accessions also build each edge's source_record_urls.
+    - file_name: guidelineAnnotations.json
+      included_records: Every guideline annotation, indexed by each gene–chemical accession pair it names.
+      fields_used: >-
+        guideline.id, guideline.relatedGenes[].id, guideline.relatedChemicals[].id. A guideline
+        adds its page to source_record_urls of the edge for each pair it covers. It creates no edges.
   filtered_content:
     - file_name: relationships.tsv
       filtered_records: Not associated or ambiguous records.
@@ -78,6 +89,18 @@ ingest_info:
         Review additional phenotype, gene–gene, chemical–chemical, and variant content.
         Define per-edge modeling for Evidence and PK/PD fields; Evidence labels are
         currently counted in transform metadata, not mapped to evidence ontology terms.
+        PK is empty on every gene–chemical row in the 2026-11 download; PD is set on about
+        6,500. Biolink has no pharmacodynamic qualifier value, so PD is not yet emitted.
+    - category: edge_content
+      consideration: >-
+        Gene–chemical rows marked ambiguous include pairs with clinical guidelines (for
+        example TPMT–azathioprine and CYP2C19–esomeprazole). Transform metadata
+        guideline_rows_by_association counts these. Whether to emit them is open.
+    - category: edge_content
+      consideration: >-
+        Guideline flags (recommendation, dosingInformation, alternateDrugAvailable) separate
+        actionable guidelines from no-action ones, and metabolizer-level recommendations sit in
+        the guideline text. Neither is modeled yet. CPIC guidelines overlap the CPIC ingest.
 target_info:
   node_type_info:
     - node_category: biolink:Gene
@@ -102,6 +125,8 @@ target_info:
       ## includes source_record_urls: https://www.clinpgx.org/combination/{gene accession},{chemical accession},
       ## the ClinPGx page for annotations, pathways and literature that include both entities. One URL per
       ## source accession pair, so an edge merged from several accessions carries several URLs.
+      ## Also https://www.clinpgx.org/guidelineAnnotation/{guideline accession} for each guideline
+      ## annotation that names the gene–chemical accession pair.
       edge_properties:
         - biolink:publications
       ui_explanation: ClinPGx summarizes a positive association between this gene and chemical.

@@ -4,6 +4,7 @@ This first increment follows the PGKG PharmGKB parser's positive-association
 filter, without inferring drug response, causality, or variant-to-gene mappings.
 """
 
+import json
 import re
 from collections import Counter
 from collections.abc import Iterable
@@ -30,6 +31,8 @@ from translator_ingest.util.biolink import INFORES_CLINPGX, build_association_kn
 PREDICATE = "biolink:associated_with"
 ACCESSION = "PharmGKB Accession Id"
 COMBINATION_URL = "https://www.clinpgx.org/combination/{gene},{chemical}"
+GUIDELINE_URL = "https://www.clinpgx.org/guidelineAnnotation/{guideline}"
+GUIDELINE_ARCHIVE = "guidelineAnnotations.json.zip"
 RELATIONSHIP_COLUMNS = ["Entity1_id", "Entity1_type", "Entity2_id", "Entity2_type", "Evidence", "Association", "PMIDs"]
 
 
@@ -94,6 +97,39 @@ def combination_url(gene_accession: str, chemical_accession: str) -> str:
     return COMBINATION_URL.format(gene=gene_accession, chemical=chemical_accession)
 
 
+def guideline_url(guideline_accession: str) -> str:
+    """Link to the ClinPGx guideline annotation page.
+
+    >>> guideline_url('PA166104931')
+    'https://www.clinpgx.org/guidelineAnnotation/PA166104931'
+    >>> guideline_url('104931')
+    Traceback (most recent call last):
+    ...
+    ValueError: Invalid ClinPGx accession: '104931'
+    """
+    if not re.fullmatch(r"PA[0-9A-Za-z]+", guideline_accession):
+        raise ValueError(f"Invalid ClinPGx accession: {guideline_accession!r}")
+    return GUIDELINE_URL.format(guideline=guideline_accession)
+
+
+def load_guidelines(directory: Path) -> dict[tuple[str, str], set[str]]:
+    """Index guideline annotations by every (gene accession, chemical accession) pair they cover.
+
+    Each guideline JSON lists its related genes and chemicals; a guideline that
+    names several genes or drugs covers each of their pairs.
+    """
+    index: dict[tuple[str, str], set[str]] = {}
+    with ZipFile(directory / GUIDELINE_ARCHIVE) as archive:
+        for name in sorted(archive.namelist()):
+            if not name.endswith(".json"):
+                continue
+            guideline = json.loads(archive.read(name))["guideline"]
+            for gene in guideline["relatedGenes"]:
+                for chemical in guideline["relatedChemicals"]:
+                    index.setdefault((gene["id"], chemical["id"]), set()).add(guideline["id"])
+    return index
+
+
 def load_entities(directory: Path) -> dict[tuple[str, str], NamedThing]:
     """Index unambiguously mapped source entities, checking overlapping drug tables."""
     entities: dict[tuple[str, str], NamedThing] = {}
@@ -119,10 +155,13 @@ def prepare(koza: koza.KozaTransform, data: Iterable[dict[str, Any]]) -> Iterabl
     """Select the initial scope and merge reciprocal/duplicate rows with PMID union."""
     directory = Path(koza.input_files_dir)
     entities = load_entities(directory)
+    guidelines = load_guidelines(directory)
+    guideline_rows_by_association: Counter[str] = Counter()
     counts: Counter[str] = Counter(
         {
             "input_rows": 0,
             "included_rows": 0,
+            "included_rows_with_guideline": 0,
             "excluded_not_positive": 0,
             "excluded_outside_initial_scope": 0,
             "excluded_unmapped_or_ambiguous_identifier": 0,
@@ -134,16 +173,21 @@ def prepare(koza: koza.KozaTransform, data: Iterable[dict[str, Any]]) -> Iterabl
 
     for row in read_table(directory, "relationships", RELATIONSHIP_COLUMNS).to_dict(orient="records"):
         counts["input_rows"] += 1
+        in_scope = {row["Entity1_type"], row["Entity2_type"]} == {"Gene", "Chemical"}
+        if in_scope:
+            gene_side = "1" if row["Entity1_type"] == "Gene" else "2"
+            chemical_side = "2" if gene_side == "1" else "1"
+            gene_accession = row[f"Entity{gene_side}_id"]
+            chemical_accession = row[f"Entity{chemical_side}_id"]
+            guideline_ids = guidelines.get((gene_accession, chemical_accession), set())
+            if guideline_ids:
+                guideline_rows_by_association[row["Association"]] += 1
         if row["Association"] != "associated":
             counts["excluded_not_positive"] += 1
             continue
-        if {row["Entity1_type"], row["Entity2_type"]} != {"Gene", "Chemical"}:
+        if not in_scope:
             counts["excluded_outside_initial_scope"] += 1
             continue
-        gene_side = "1" if row["Entity1_type"] == "Gene" else "2"
-        chemical_side = "2" if gene_side == "1" else "1"
-        gene_accession = row[f"Entity{gene_side}_id"]
-        chemical_accession = row[f"Entity{chemical_side}_id"]
         gene = entities.get(("Gene", gene_accession))
         chemical = entities.get(("Chemical", chemical_accession))
         if gene is None or chemical is None:
@@ -160,6 +204,9 @@ def prepare(koza: koza.KozaTransform, data: Iterable[dict[str, Any]]) -> Iterabl
         pairs[key]["publications"].update(parse_publications(row["PMIDs"]))
         # Accession pairs that map to the same identifiers each have their own page.
         pairs[key]["record_urls"].add(combination_url(gene_accession, chemical_accession))
+        pairs[key]["record_urls"].update(guideline_url(guideline) for guideline in guideline_ids)
+        if guideline_ids:
+            counts["included_rows_with_guideline"] += 1
         counts["included_rows"] += 1
         evidence.update(label.strip() for label in row["Evidence"].split(",") if label.strip())
 
@@ -174,9 +221,13 @@ def prepare(koza: koza.KozaTransform, data: Iterable[dict[str, Any]]) -> Iterabl
     koza.transform_metadata["clinpgx"] = {
         "counts": dict(counts),
         "included_evidence_labels_by_source_row": dict(sorted(evidence.items())),
+        # Gene–chemical rows whose accession pair has a guideline annotation, by the
+        # row's Association value; shows how many guideline pairs the filter drops.
+        "guideline_rows_by_association": dict(sorted(guideline_rows_by_association.items())),
+        "guideline_annotations": len({g for ids in guidelines.values() for g in ids}),
     }
     archive_dates = {}
-    for table in ("relationships", "genes", "chemicals", "drugs"):
+    for table in ("relationships", "genes", "chemicals", "drugs", "guidelineAnnotations.json"):
         with ZipFile(directory / f"{table}.zip") as archive:
             archive_dates[table] = sorted(
                 name.removeprefix("CREATED_").removesuffix(".txt")

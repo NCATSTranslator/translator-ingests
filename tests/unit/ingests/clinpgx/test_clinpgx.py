@@ -32,11 +32,31 @@ def write_archive(directory: Path, name: str, columns: list[str], rows: list[lis
         archive.writestr("CREATED_2026-10-05.txt", "")
 
 
+def write_guidelines(directory: Path, guidelines: list[tuple[str, list[str], list[str]]]) -> None:
+    """Create the guideline archive: one JSON file per (id, gene accessions, chemical accessions)."""
+    with ZipFile(directory / "guidelineAnnotations.json.zip", "w") as archive:
+        for guideline_id, genes, chemicals in guidelines:
+            guideline = {
+                "id": guideline_id,
+                "relatedGenes": [{"objCls": "Gene", "id": gene} for gene in genes],
+                "relatedChemicals": [{"objCls": "Chemical", "id": chemical} for chemical in chemicals],
+            }
+            archive.writestr(f"{guideline_id}.json", json.dumps({"citations": [], "guideline": guideline}))
+        archive.writestr("CREATED_2026-10-05.txt", "")
+        archive.writestr("LICENSE.txt", "")
+
+
 @pytest.fixture
 def input_dir(tmp_path: Path) -> Path:
     """Include unmapped, ambiguous, reciprocal, and overlapping entity examples."""
     directory = tmp_path / "input"
     directory.mkdir()
+    # PAGL1 covers a positive pair; PAGL2 (two genes, one drug) covers a positive
+    # pair and an ambiguous-only pair; PAGL3 names a pair absent from relationships.
+    write_guidelines(
+        directory,
+        [("PAGL1", ["PAG1"], ["PAC1"]), ("PAGL2", ["PAG1", "PAG3"], ["PAC3", "PAC1"]), ("PAGL3", ["PAG9"], ["PAC9"])],
+    )
     write_archive(
         directory,
         "genes",
@@ -115,19 +135,27 @@ def test_zip_to_kgx(input_dir: Path, tmp_path: Path) -> None:
     primary = next(source for source in edge["sources"] if source["resource_role"] == "primary_knowledge_source")
     assert primary["resource_id"] == "infores:clinpgx"
     # PAG1 and PAG4 both map to NCBIGene:101, so the merged edge links both pair pages.
+    # PAGL1 and PAGL2 both cover PAG1–PAC1; PAG4 has no guideline.
     assert primary["source_record_urls"] == [
         "https://www.clinpgx.org/combination/PAG1,PAC1",
         "https://www.clinpgx.org/combination/PAG4,PAC1",
+        "https://www.clinpgx.org/guidelineAnnotation/PAGL1",
+        "https://www.clinpgx.org/guidelineAnnotation/PAGL2",
     ]
     no_pubs = next(edge for edge in edges if edge["object"] == "PUBCHEM.COMPOUND:203")
     assert not no_pubs.get("publications")
     no_pubs_primary = next(
         source for source in no_pubs["sources"] if source["resource_role"] == "primary_knowledge_source"
     )
-    assert no_pubs_primary["source_record_urls"] == ["https://www.clinpgx.org/combination/PAG1,PAC3"]
+    assert no_pubs_primary["source_record_urls"] == [
+        "https://www.clinpgx.org/combination/PAG1,PAC3",
+        "https://www.clinpgx.org/guidelineAnnotation/PAGL2",
+    ]
     assert metadata["counts"] == {
         "input_rows": 12,
         "included_rows": 4,
+        # PAG1–PAC1 twice (one reciprocal) and PAG1–PAC3; PAG4–PAC1 has no guideline.
+        "included_rows_with_guideline": 3,
         "excluded_not_positive": 2,
         "excluded_outside_initial_scope": 2,
         "excluded_unmapped_or_ambiguous_identifier": 4,
@@ -140,6 +168,10 @@ def test_zip_to_kgx(input_dir: Path, tmp_path: Path) -> None:
         "SummaryAnnotation": 1,
         "VariantAnnotation": 1,
     }
+    # Rows for guideline pairs: PAG1–PAC1 associated x2, not associated, ambiguous;
+    # PAG1–PAC3 associated; PAG3–PAC1 associated but its gene ID is ambiguous.
+    assert metadata["guideline_rows_by_association"] == {"ambiguous": 1, "associated": 4, "not associated": 1}
+    assert metadata["guideline_annotations"] == 3
     assert set(tuple(dates) for dates in metadata["archive_creation_dates"].values()) == {("2026-10-05",)}
     _, repeated_edges, _ = run_ingest(input_dir, tmp_path / "repeated")
     assert repeated_edges == edges
