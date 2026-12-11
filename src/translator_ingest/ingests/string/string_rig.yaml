@@ -193,14 +193,6 @@ ingest_info:
           functionally_associated_with edge, named after the channel. The data is already in the ``.full``
           file we read; this is a transform-only change.
         relevant_files: "{taxid}.protein.links.full.{version}.txt.gz (already ingested)"
-      - category: node_property_content  # conformance: was 'node_content'
-        consideration: >-
-          Use "protein.aliases.{version}.txt.gz" to populate node "name" and "synonym" properties. The
-          "maps/string_2_annotation.py" script already reads this file offline, and its Koza map now carries a
-          "name" (Ensembl description) and symbol per protein, which the transform looks up but does not yet
-          add to the nodes. The ingest emits nodes without a name, and biolink validation flags this with INFO-level
-          missing recommended name warnings on every node. Normalization supplies names downstream.
-        relevant_files: 9606.protein.info.{version}.txt.gz, 9606.protein.aliases.{version}.txt.gz
     additional_notes:
       - >
         Current scope: STRING protein–protein functional associations for human, mouse, and rat. Three edge types
@@ -322,6 +314,7 @@ target_info:
           - UniProtKB
           - PR
         node_properties:
+          - xref
           - equivalent_identifiers
         additional_notes:
           - |

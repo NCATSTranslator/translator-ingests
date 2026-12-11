@@ -41,7 +41,9 @@ from translator_ingest.ingests.string.string_utils import (
     string_version_from_source_dir,
     make_string_ppi_edge,
     EDGE_KL_AT,
-    COMBINED_SCORE_THRESHOLD
+    COMBINED_SCORE_THRESHOLD,
+    STRING_ANNOTATION_MAP_NAME,
+    STRING_ANNOTATION_COLUMNS,
 )
 
 STRING_VERSION_API_URL = "https://string-db.org/api/json/version"
@@ -62,6 +64,34 @@ def get_latest_version() -> str:
     response = requests.get(STRING_VERSION_API_URL, timeout=30)
     response.raise_for_status()
     return f"v{response.json()[0]['string_version']}"
+
+
+def lookup_string_annotation(
+        koza_transform: koza.KozaTransform,
+        string_protein_id: str
+) -> dict[str, str | None]:
+    """
+    Look up the annotation of a STRING protein in the "string-2-annotation" Koza map,
+    one "koza_transform.lookup" call per column of STRING_ANNOTATION_COLUMNS.
+
+    Multi-valued columns (e.g. "entrez_ids") are returned as their comma-separated
+    string. A column is None when the map has no entry for the protein (Koza's lookup
+    then returns the protein identifier itself) or the entry leaves that column empty
+    (e.g. "disease_id" for mouse and rat proteins).
+
+    :param koza_transform: KozaTransform holding the "string-2-annotation" map
+    :param string_protein_id: taxon-prefixed STRING protein identifier, e.g. "9606.ENSP00000000233"
+    :return: dict of STRING_ANNOTATION_COLUMNS column name to value (or None)
+    """
+    annotation: dict[str, str | None] = {}
+    for column in STRING_ANNOTATION_COLUMNS:
+        value = koza_transform.lookup(
+            name=string_protein_id,
+            map_column=column,
+            map_name=STRING_ANNOTATION_MAP_NAME,
+        )
+        annotation[column] = value if value and value != string_protein_id else None
+    return annotation
 
 
 @koza.on_data_begin()
@@ -126,28 +156,56 @@ def transform_string_ppi(
     for pred, _ in new_edges:
         seen_edges.add(sorted_pair_key(subject_id, object_id, pred))
 
-    subject_entrez_ids = koza_transform.lookup(
-        name=subject_protein_id,
-        map_column="entrez_ids",
-        map_name="string-2-annotation"
-    )
-    subject_equivalents = subject_entrez_ids.split(",") if subject_entrez_ids != subject_protein_id else None
-
-    object_entrez_ids = koza_transform.lookup(
-        name=object_protein_id,
-        map_column="entrez_ids",
-        map_name="string-2-annotation"
-    )
-    object_equivalents = object_entrez_ids.split(",") if object_entrez_ids != object_protein_id else None
+    # Besides the Entrez identifiers (used as equivalent identifiers below), the
+    # annotation holds "name", "symbol", "source_id" and "disease_id"
+    # values, retrieved here for later addition to the nodes.
+    subject_annotation: dict[str, str | None] = lookup_string_annotation(koza_transform, subject_protein_id)
+    subject_entrez_ids = subject_annotation["entrez_ids"]
+    subject_equivalents = subject_entrez_ids.split(",") if subject_entrez_ids else None
+    subject_xrefs: list[str] = []
+    source_id = subject_annotation["source_id"]
+    if source_id:
+        subject_xrefs.append(source_id)
+    disease_id = subject_annotation["disease_id"]
+    if disease_id:
+        # Unsure where else to stick a (human OMIM) disease
+        # identifier, so just add as a cross-reference
+        subject_xrefs.append(disease_id)
 
     subject_node = Protein(
         id=subject_id,
+        xref=subject_xrefs if subject_xrefs else None,
+        
+        # if available, use the associated gene symbol as the short name
+        name=subject_annotation["symbol"] if subject_annotation["symbol"] else subject_annotation["name"],
+        
+        full_name=subject_annotation["name"],
         category=["biolink:Protein"],
         in_taxon=[subject_taxon],
         equivalent_identifiers=subject_equivalents,
     )
+
+    object_annotation = lookup_string_annotation(koza_transform, object_protein_id)
+    object_entrez_ids = object_annotation["entrez_ids"]
+    object_equivalents = object_entrez_ids.split(",") if object_entrez_ids else None
+    object_xrefs: list[str] = []
+    source_id = object_annotation["source_id"]
+    if source_id:
+        object_xrefs.append(source_id)
+    disease_id = object_annotation["disease_id"]
+    if disease_id:
+        # Unsure where else to stick a (human OMIM) disease
+        # identifier, so just add as a cross-reference
+        object_xrefs.append(disease_id)
+        
     object_node = Protein(
         id=object_id,
+        xref=object_xrefs if object_xrefs else None,
+
+        # if available, use the associated gene symbol as the short name
+        name=object_annotation["symbol"] if object_annotation["symbol"] else object_annotation["name"],
+
+        full_name=object_annotation["name"],
         category=["biolink:Protein"],
         in_taxon=[object_taxon],
         equivalent_identifiers=object_equivalents,
