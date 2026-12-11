@@ -180,7 +180,9 @@ def transform_ingest_all(koza: koza.KozaTransform, data: Iterable[dict[str, Any]
         ## initialize variable to hold information
         ## on which biolink mechanism mapping enum to use based on the column('MECHANISM') from the source filename
         current_causal_mechanism_mapping = None
-        if record['MECHANISM'] == 'transcriptional regulation':
+        if record['MECHANISM'] in ('transcriptional regulation', 'transcriptional activation'):
+            ## 'transcriptional activation' has no narrower Biolink term; the direction
+            ## comes from EFFECT ('up-regulates ...') via object_direction_qualifier
             current_causal_mechanism_mapping = CausalMechanismQualifierEnum.transcriptional_regulation
         elif record['MECHANISM'] == 'translation regulation':
             current_causal_mechanism_mapping = CausalMechanismQualifierEnum.translational_regulation
