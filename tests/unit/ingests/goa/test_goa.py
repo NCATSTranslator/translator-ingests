@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import koza
 import pytest
 import yaml
 
@@ -15,7 +16,10 @@ from translator_ingest.ingests.goa.goa import (
     ASPECT_TO_PREDICATE,
     QUALIFIER_TO_PREDICATE,
     get_supporting_data_sources,
+    transform_record,
 )
+from koza.model.graphs import KnowledgeGraph
+from tests.unit.ingests import MockKozaTransform, MockKozaWriter
 from translator_ingest.util.biolink import get_biolink_model_toolkit
 
 
@@ -1111,3 +1115,44 @@ def test_pydantic_roundtrip(fixture):
     dumped = obj.model_dump()
     restored = cls.model_validate(dumped)
     assert restored == obj
+
+
+@pytest.fixture
+def mock_koza_transform() -> koza.KozaTransform:
+    """Koza transform context with no extra state, enough to run the GOA record transform."""
+    return MockKozaTransform(extra_fields=dict(), writer=MockKozaWriter(), mappings=dict())
+
+
+def _gaf_record(qualifier: str) -> dict[str, str]:
+    """Build a human UniProtKB GAF record annotating a molecular function with the given Qualifier."""
+    return {
+        "DB": "UniProtKB",
+        "DB_Object_ID": "P04637",
+        "DB_Object_Symbol": "TP53",
+        "Qualifier": qualifier,
+        "GO_ID": "GO:0003700",
+        "DB_Reference": "PMID:8242752",
+        "Evidence_Code": "IDA",
+        "Aspect": "F",
+        "DB_Object_Name": "Cellular tumor antigen p53",
+        "DB_Object_Type": "protein",
+        "Taxon": "taxon:9606",
+        "Assigned_By": "UniProt",
+    }
+
+
+@pytest.mark.parametrize("qualifier", ["NOT|enables", "NOT|located_in", "NOT|acts_upstream_of_or_within"])
+def test_negated_annotations_are_dropped(mock_koza_transform: koza.KozaTransform, qualifier: str) -> None:
+    """GAF records with a NOT qualifier produce no nodes or edges (#473)."""
+    assert transform_record(mock_koza_transform, _gaf_record(qualifier)) is None
+
+
+def test_non_negated_annotation_is_emitted(mock_koza_transform: koza.KozaTransform) -> None:
+    """A plain qualifier still yields one edge, and that edge is not marked negated."""
+    result = transform_record(mock_koza_transform, _gaf_record("enables"))
+    assert isinstance(result, KnowledgeGraph)
+    assert len(result.edges) == 1
+    edge = result.edges[0]
+    assert edge.predicate == "biolink:enables"
+    assert edge.object == "GO:0003700"
+    assert not edge.negated

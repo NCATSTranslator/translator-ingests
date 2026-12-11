@@ -19,7 +19,7 @@ make transform SOURCE_ID=goa
 ### Scope
 - Processes GOA GAF (2.2) files for human and mouse.
 - Includes both manually curated and electronically inferred annotations.
-- No record-level filtering beyond species; negated annotations are retained and represented explicitly.
+- Record-level filtering is limited to species and negation: negated (NOT) annotations are dropped.
 
 ### Inputs
 - Human: `goa_human.gaf.gz`
@@ -55,10 +55,9 @@ Rationale: Using specific GO-domain classes improves downstream reasoning and al
 Rationale: Qualifiers encode the intended semantic relationship; aspect fallback ensures broad coverage when qualifiers are missing.
 
 ### Negation Handling
-- GOA encodes negation via the NOT qualifier. Negated assertions are included and represented via an explicit `negated` flag on the association.
-- No pre-filtering of NOT annotations is performed at the configuration level.
+- GOA encodes negation via the NOT qualifier (e.g. `NOT|enables`). Records whose qualifier contains NOT are skipped in the transform and produce no nodes or edges.
 
-Rationale: Retaining negation preserves essential scientific context and avoids false-positive assertions.
+Rationale: Negated edge associations are not included as a matter of general policy within Translator at present, per the DINGO WG decision of 28-July-2026 (see issues #473 and #474).
 
 ### Publications and Evidence
 - Publications: only valid PMIDs are retained. Items that are not PMIDs (e.g., GO_REF, ISBN, database pages) are excluded. Bare numeric PMIDs are normalized to the PMID CURIE form.
