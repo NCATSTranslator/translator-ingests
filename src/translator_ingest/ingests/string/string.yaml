@@ -10,8 +10,9 @@ metadata:
 
 transform:
   # This file is updated offline using the string_2_annotation.py script
-  # inside the .../string/maps directory, harvesting the "UniProt_DR_GeneID" and
-  # "KEGG_GENEID" entries of the STRING protein aliases file "protein.aliases.txt.gz" (see download.yaml),
+  # inside the .../string/maps directory, harvesting Entrez identifiers and other node
+  # annotation (name, symbol, source and disease identifiers) from
+  # the STRING protein aliases file "protein.aliases.txt.gz" (see download.yaml),
   # which contains too much data for GitHub storage, from taxa unused in this ingest.
   mappings:
     - './string_2_annotation_map.yaml'

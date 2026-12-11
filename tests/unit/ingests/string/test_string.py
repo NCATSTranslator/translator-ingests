@@ -1,7 +1,9 @@
 """Unit tests for STRING ingest helpers and transform."""
+import csv
 from pathlib import Path
 
 import pytest
+import yaml
 
 from koza.transform import KozaTransform, Mappings
 
@@ -9,19 +11,24 @@ from biolink_model.datamodel.pydanticmodel_v2 import Protein
 
 from tests.unit.ingests import MockKozaWriter, MockKozaTransform
 
+from translator_ingest.ingests.string import string as string_module
 from translator_ingest.ingests.string.string import (
     get_latest_version,
+    lookup_string_annotation,
     transform_string_ppi,
 )
 from translator_ingest.ingests.string.string_utils import (
     ALWAYS_PREDICATE,
     CONDITIONAL_CHANNEL_PREDICATES,
+    STRING_ANNOTATION_COLUMNS,
+    STRING_ANNOTATION_MAP_NAME,
     edges_for_row,
 	parse_string_protein_id,
     sorted_pair_key,
 )
 
 TEST_DATA_DIR = Path(__file__).resolve().parent
+STRING_INGEST_DIR = Path(string_module.__file__).resolve().parent
 
 
 def _full_row(
@@ -47,31 +54,52 @@ def _full_row(
     return row
 
 
-# Fixture mapping for tests: covers the canonical pairs used in the transform tests below. 
-FIXTURE_STRING_TO_ENTREZ: Mappings = {
-    "string-2-annotation": {
-        "9606.ENSP00000478725": {
-            "entrez_ids": "NCBIGene:7157"
-        },  # plausible TP53-like
-        "9606.ENSP00000478289": {
-            "entrez_ids": "NCBIGene:4193"
-        },  # plausible MDM2-like
-        "9606.ENSP00000481152": {
-            "entrez_ids": "NCBIGene:1234,NCBIGene:5678"
-        },  # multi-mapping example
-        "10090.ENSMUSP00000000001": {
-            "entrez_ids": "NCBIGene:11428"
-        },
-        "10090.ENSMUSP00000000002": {
-            "entrez_ids": "NCBIGene:11429"
-        },
-        "10116.ENSRNOP00000000001": {
-            "entrez_ids": "NCBIGene:24152"
-        },
-        "10116.ENSRNOP00000000002": {
-            "entrez_ids": "NCBIGene:24153"
-        },
-        # NOTE: H3 ("9606.ENSP00000000001" used in some tests) deliberately absent
+def _annotation(**values: str) -> dict[str, str]:
+    """Build one "string-2-annotation" map entry. Like the real Koza map, every
+    STRING_ANNOTATION_COLUMNS column is present, empty ("") unless given."""
+    unknown = values.keys() - set(STRING_ANNOTATION_COLUMNS)
+    assert not unknown, f"Unknown annotation columns: {unknown}"
+    return {column: values.get(column, "") for column in STRING_ANNOTATION_COLUMNS}
+
+
+# Fixture mapping for tests: covers the canonical pairs used in the transform tests below.
+FIXTURE_STRING_TO_ANNOTATION: Mappings = {
+    STRING_ANNOTATION_MAP_NAME: {
+        "9606.ENSP00000478725": _annotation(
+            entrez_ids="NCBIGene:7157",
+            name="tumor protein p53",
+            symbol="TP53",
+            source_id="HGNC:11998",
+            disease_id="OMIM:191170",
+        ),  # plausible TP53-like
+        "9606.ENSP00000478289": _annotation(
+            entrez_ids="NCBIGene:4193",
+            name="MDM2 proto-oncogene",
+            symbol="MDM2",
+            source_id="HGNC:6973",
+        ),  # plausible MDM2-like; no OMIM identifier
+        "9606.ENSP00000481152": _annotation(
+            entrez_ids="NCBIGene:1234,NCBIGene:5678",
+            symbol="GENE1,GENE2",
+            source_id="HGNC:1,HGNC:2",
+        ),  # multi-mapping example
+        "9606.ENSP00000000002": _annotation(
+            symbol="NOENT",
+        ),  # annotated, but without any Entrez identifier
+        "10090.ENSMUSP00000000001": _annotation(
+            entrez_ids="NCBIGene:14679",
+            name='guanine nucleotide binding protein (G protein), alpha inhibiting 3',
+            symbol="Gnai3",
+            source_id="MGI:95773",
+        ),
+        "10090.ENSMUSP00000000002": _annotation(entrez_ids="NCBIGene:11429"),
+        "10116.ENSRNOP00000000001": _annotation(
+            entrez_ids="NCBIGene:24152",
+            symbol="Alx4",
+            source_id="RGD:1561237",
+        ),
+        "10116.ENSRNOP00000000002": _annotation(entrez_ids="NCBIGene:24153"),
+        # NOTE: "9606.ENSP00000000001" (used in some tests) deliberately absent
         # to exercise the no-mapping code path.
     }
 }
@@ -83,7 +111,7 @@ def mock_koza() -> KozaTransform:
     mk = MockKozaTransform(
         extra_fields={},
         writer=MockKozaWriter(),
-        mappings=FIXTURE_STRING_TO_ENTREZ
+        mappings=FIXTURE_STRING_TO_ANNOTATION
     )
     mk.state = {"string_version": "v12.5"}
     return mk
@@ -417,6 +445,110 @@ def test_transform_handles_missing_mapping(mock_koza):
     by_id = {n.id: n for n in result.nodes}
     assert by_id["ENSEMBL:ENSP00000000001"].equivalent_identifiers is None
     assert by_id["ENSEMBL:ENSP00000478289"].equivalent_identifiers == ["NCBIGene:4193"]
+
+
+def test_transform_handles_annotation_without_entrez_ids(mock_koza):
+    """A protein in the map with other annotation but no Entrez identifier
+    (an empty 'entrez_ids' column) yields 'equivalent_identifiers=None'."""
+    result = transform_string_ppi(
+        mock_koza, _full_row("9606.ENSP00000000002", H2, combined_score=952),
+    )
+    assert result is not None and result.nodes is not None
+    by_id = {n.id: n for n in result.nodes}
+    assert by_id["ENSEMBL:ENSP00000000002"].equivalent_identifiers is None
+
+
+# ──── Annotation lookup tests ─────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "string_protein_id,expected",
+    [
+        (   # human: all columns filled
+            "9606.ENSP00000478725",
+            {
+                "entrez_ids": "NCBIGene:7157",
+                "name": "tumor protein p53",
+                "symbol": "TP53",
+                "source_id": "HGNC:11998",
+                "disease_id": "OMIM:191170",
+            },
+        ),
+        (   # human: empty disease_id
+            "9606.ENSP00000478289",
+            {
+                "entrez_ids": "NCBIGene:4193",
+                "name": "MDM2 proto-oncogene",
+                "symbol": "MDM2",
+                "source_id": "HGNC:6973",
+                "disease_id": None,
+            },
+        ),
+        (   # human: multi-valued columns stay comma-separated
+            "9606.ENSP00000481152",
+            {
+                "entrez_ids": "NCBIGene:1234,NCBIGene:5678",
+                "name": None,
+                "symbol": "GENE1,GENE2",
+                "source_id": "HGNC:1,HGNC:2",
+                "disease_id": None,
+            },
+        ),
+        (   # mouse: no disease_id
+            "10090.ENSMUSP00000000001",
+            {
+                "entrez_ids": "NCBIGene:14679",
+                "name": "guanine nucleotide binding protein (G protein), alpha inhibiting 3",
+                "symbol": "Gnai3",
+                "source_id": "MGI:95773",
+                "disease_id": None,
+            },
+        ),
+        (   # rat: no disease_id
+            "10116.ENSRNOP00000000001",
+            {
+                "entrez_ids": "NCBIGene:24152",
+                "name": None,
+                "symbol": "Alx4",
+                "source_id": "RGD:1561237",
+                "disease_id": None,
+            },
+        ),
+        (   # protein absent from the map: every column is None
+            "9606.ENSP00000000001",
+            {column: None for column in STRING_ANNOTATION_COLUMNS},
+        ),
+    ],
+)
+def test_lookup_string_annotation(mock_koza, string_protein_id, expected):
+    assert lookup_string_annotation(mock_koza, string_protein_id) == expected
+
+
+def test_string_annotation_map_columns_match_string_annotation_columns():
+    """The Koza map specification declares exactly the STRING_ANNOTATION_COLUMNS,
+    which "lookup_string_annotation" retrieves."""
+    with open(STRING_INGEST_DIR / "string_2_annotation_map.yaml", encoding="utf-8") as map_fh:
+        map_spec = yaml.safe_load(map_fh)
+    assert map_spec["name"] == STRING_ANNOTATION_MAP_NAME
+    assert map_spec["reader"]["columns"] == [map_spec["transform"]["key"], *STRING_ANNOTATION_COLUMNS]
+    assert map_spec["transform"]["values"] == list(STRING_ANNOTATION_COLUMNS)
+
+
+def test_string_annotation_map_file_rows_are_well_formed():
+    """Every row of the committed map data file, read as the Koza CSV reader reads it
+    (tab-delimited, default "excel" dialect), has a key plus one field per annotation
+    column, and every non-empty 'entrez_ids' field holds only NCBIGene CURIEs."""
+    with open(STRING_INGEST_DIR / "maps" / "string_2_annotation.tsv", encoding="utf-8", newline="") as map_fh:
+        rows = list(csv.reader(map_fh, delimiter="\t"))
+    assert rows
+    expected_prefixes = {
+        1 + STRING_ANNOTATION_COLUMNS.index("entrez_ids"): "NCBIGene:",
+    }
+    for row in rows:
+        assert len(row) == 1 + len(STRING_ANNOTATION_COLUMNS), row
+        for column, prefix in expected_prefixes.items():
+            if row[column]:
+                assert all(curie.startswith(prefix) for curie in row[column].split(",")), row
 
 
 @pytest.mark.parametrize("score", ["700", "699", "0"])

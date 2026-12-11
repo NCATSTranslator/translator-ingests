@@ -27,6 +27,21 @@ SUPPORTED_TAXA: dict[str, str] = {
     "10116": "NCBITaxon:10116",  # Rattus norvegicus
 }
 
+# Koza map of STRING protein identifiers to node annotation, built offline by
+# "maps/string_2_annotation.py" (see "string_2_annotation_map.yaml").
+STRING_ANNOTATION_MAP_NAME = "string-2-annotation"
+
+# Value columns of the "string-2-annotation" map, in their file order (after the
+# "string_id" key column). Multi-valued columns hold comma-separated values;
+# columns without a value for a given protein are empty.
+STRING_ANNOTATION_COLUMNS: tuple[str, ...] = (
+    "entrez_ids",  # comma-separated NCBIGene CURIEs
+    "name",        # Ensembl gene description
+    "symbol",      # comma-separated HGNC / MGI / RGD gene symbols
+    "source_id",   # comma-separated HGNC / MGI / RGD gene CURIEs
+    "disease_id",  # comma-separated OMIM CURIEs (human only)
+)
+
 # Row-inclusion threshold (STRING's high-confidence cutoff, 2026-07-17 decision).
 # A row is processed only if combined_score exceeds this threshold.
 # Raised from 500 (medium-confidence) to 700 (high-confidence) per the 7-17-26 call:

@@ -2,9 +2,13 @@ name: "string-2-annotation"
 
 metadata:
   description: >-
-    Mapping file for lookup of Entrez identifiers associated with STRING proteins,
-    derived from the "UniProt_DR_GeneID" and "KEGG_GENEID" entries of a taxonomically filtered subset
-    of the huge STRING "protein.aliases.{version}.txt.gz" file
+    Mapping file for lookup of annotation associated with STRING proteins: Entrez identifiers,
+    gene description ("name"), gene symbol, gene source identifier (HGNC, MGI or RGD)
+    and (human only) OMIM disease identifiers. Derived from selected "source" entries of a taxonomically
+    filtered subset of the huge STRING "protein.aliases.{version}.txt.gz" file by the
+    "maps/string_2_annotation.py" script, whose "ALIAS_SOURCE_COLUMNS" gives the source of each column.
+    Multi-valued columns are comma-separated; a column without a value for a protein is empty.
+    The columns must match "STRING_ANNOTATION_COLUMNS" in string_utils.py.
 
 reader:
   format: "csv"  # actually, 'tsv'
@@ -17,9 +21,17 @@ reader:
   columns:
     - "string_id"
     - "entrez_ids"
+    - "name"
+    - "symbol"
+    - "source_id"
+    - "disease_id"
 
 transform:
   key: "string_id"
 
   values:
     - "entrez_ids"
+    - "name"
+    - "symbol"
+    - "source_id"
+    - "disease_id"

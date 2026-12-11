@@ -5,6 +5,26 @@ Captures the *why*, not the *what* — code reflects the current state; this fil
 records what we considered and rejected, so the next iteration can pick up
 without re-deriving the reasoning.
 
+## 2026-12-10 — `string-2-annotation` map carries node annotation beyond Entrez IDs
+
+The Koza map (renamed from `string-2-entrez`) now has five value columns, each filled from
+`protein.aliases.txt.gz` sources chosen per taxon:
+
+| Column | Human (9606) | Mouse (10090) | Rat (10116) |
+|---|---|---|---|
+| `entrez_ids` | `UniProt_DR_GeneID`, `KEGG_GENEID` | same | same |
+| `name` | `Ensembl_description` | same | same |
+| `symbol` | `Ensembl_HGNC_symbol` | `Ensembl_MGI` | `Ensembl_RGD` |
+| `source_id` | `Ensembl_HGNC_hgnc_id` | `UniProt_DR_MGI` | `UniProt_DR_UCSC` |
+| `disease_id` | `Ensembl_HGNC_omim_id` | (empty) | (empty) |
+
+For rat, STRING files RGD gene CURIEs (`RGD:…`) under `UniProt_DR_UCSC`. A `uniprot_id` column was
+tried and dropped: `UniProt_ID` holds entry names (e.g. `ARF5_HUMAN`) rather than accessions, and
+`UniProt_AC` mixes primary and secondary accessions (up to 267 for one protein) without marking the
+primary one. Multi-valued columns are comma-separated. The script fails fast on a malformed Entrez ID,
+a source or disease ID without its expected CURIE prefix, or a second value for the single-valued
+`name` column. `string.py` retrieves all five columns per node through `lookup_string_annotation`.
+
 ## 2026-12-10 — STRING→Entrez mapping sourced from `protein.aliases.txt.gz`
 
 STRING deprecated `all_organisms.entrez_2_string.tsv`, and the STRING team advised using the
