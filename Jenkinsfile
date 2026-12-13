@@ -94,7 +94,16 @@ node('transltr-ci-build-node-03-24.04') {
 
             stage('Upload to S3') {
                 echo "Uploading all data and releases to S3..."
-                sh "make upload-all"
+                // A failed upload still fails the build, but the next stage runs anyway, because the bucket index
+                // has to show whatever did reach the bucket. Aborting the build still stops it here.
+                catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false) {
+                    sh "make upload-all"
+                }
+            }
+
+            stage('Publish Bucket Index') {
+                echo "Writing the folder index files the web page reads..."
+                sh "make bucket-index"
             }
 
         } catch (Exception e) {

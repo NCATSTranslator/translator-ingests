@@ -70,6 +70,7 @@ define HELP
 │                                                                              │
 │     upload              Upload data and releases to S3                       │
 │     upload-all          Upload all sources to S3                             │
+│     bucket-index        Rewrite the folder index files the web page reads    │
 │     cleanup-ebs         Clean up old EBS versions                            │
 │     cleanup-s3          Delete all objects from S3 bucket (DANGEROUS)        │
 │     cleanup-s3-source   Delete specific source from S3 (DANGEROUS)           │
@@ -229,6 +230,11 @@ upload-%:
 upload-all:
 	@echo "Uploading all sources to S3..."
 	@$(RUN) python src/translator_ingest/upload_s3.py
+
+.PHONY: bucket-index
+bucket-index:
+	@echo "Writing the folder index files the web page reads..."
+	@$(RUN) python src/translator_ingest/util/storage/bucket_index.py $(if $(DRY_RUN),--dry-run)
 
 .PHONY: cleanup-ebs
 cleanup-ebs:
