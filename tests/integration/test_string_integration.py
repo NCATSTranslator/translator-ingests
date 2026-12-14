@@ -247,15 +247,16 @@ def test_no_duplicate_nodes_in_output(koza_output):
 
 def test_ppi_source_urls_identify_the_input_pair(koza_output):
     """Every reader-to-writer edge links back to its exact pair in the source fixtures."""
-    original_pairs = {}
+    original_node = {}
     for fixture in PPI_FIXTURES:
         with gzip.open(fixture, "rt") as stream:
             next(stream)
             for line in stream:
                 protein1, protein2, *_ = line.split()
-                pair = tuple(sorted((protein1, protein2)))
-                curies = tuple(sorted(f"ENSEMBL:{protein.partition('.')[2]}" for protein in pair))
-                original_pairs[curies] = pair
+                subject_id = f"ENSEMBL:{protein1.partition('.')[2]}"
+                original_node[subject_id]=protein1
+                object_id = f"ENSEMBL:{protein2.partition('.')[2]}"
+                original_node[object_id] = protein2
     _, edges = _ppi_partition(*_load_all(koza_output))
     assert edges
     for edge in edges:
@@ -263,8 +264,9 @@ def test_ppi_source_urls_identify_the_input_pair(koza_output):
         assert len(source["source_record_urls"]) == 1
         parsed = urlsplit(source["source_record_urls"][0])
         assert parsed.netloc == "string-db.org"
-        assert parsed.path == "/cgi/network"
-        query = parse_qs(parsed.query)
-        pair = original_pairs[tuple(sorted((edge["subject"], edge["object"])))]
-        assert query["identifiers"] == ["\r".join(pair)]
-        assert query["species"] == [pair[0].partition(".")[0]]
+
+        # path now embeds the original record node identifiers,
+        # which need to be reversed engineered back to expectation
+        subject_id = edge["subject"]
+        object_id = edge["object"]
+        assert parsed.path == f"/interaction/{original_node[subject_id]}/{original_node[object_id]}"
