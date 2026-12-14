@@ -179,7 +179,7 @@ def test_sorted_pair_key_distinguishes_predicates():
     """Different predicates produce different keys for the same pair."""
     a, b = "ENSEMBL:A", "ENSEMBL:B"
     assert sorted_pair_key(a, b, "biolink:coexpressed_with") != \
-           sorted_pair_key(a, b, "biolink:functionally_associated_with")
+           sorted_pair_key(a, b, ALWAYS_PREDICATE)
 
 
 # Network-dependent: hits https://string-db.org/api/json/version.
@@ -240,7 +240,7 @@ def test_edges_for_row_both_channels_fire():
     row = {"combined_score": "900", "experiments": "800", "coexpression": "800"}
     predicates = [p for p, _ in edges_for_row(row)]
     assert set(predicates) == {
-        "biolink:functionally_associated_with",
+        ALWAYS_PREDICATE,
         "biolink:directly_physically_interacts_with",
         "biolink:coexpressed_with",
     }
@@ -251,7 +251,7 @@ def test_edges_for_row_carries_channel_score():
     row = {"combined_score": "850", "experiments": "820", "coexpression": "0"}
     result = edges_for_row(row)
     by_pred = {p: s for p, s in result}
-    assert by_pred["biolink:functionally_associated_with"] == 850
+    assert by_pred[ALWAYS_PREDICATE] == 850
     assert by_pred["biolink:directly_physically_interacts_with"] == 820
 
 
@@ -294,7 +294,7 @@ def test_transform_emits_functionally_associated_with_above_threshold(mock_koza,
     assert len(list(result.nodes)) == 2
     edges = list(result.edges)
     assert len(edges) >= 1
-    assert edges[0].predicate == "biolink:functionally_associated_with"
+    assert edges[0].predicate == ALWAYS_PREDICATE
     assert "association_basis_qualifier" not in edges[0].model_dump(exclude_none=True)
     assert edges[0].stringdb_combined_score == 750
 
@@ -314,7 +314,7 @@ def test_transform_functionally_associated_with_kl_at(mock_koza: KozaTransform, 
     result = transform_string_ppi(mock_koza, _full_row(H1, H2, combined_score=900, **channel_scores))
     assert result is not None and result.edges is not None
     edges = list(result.edges)
-    assoc = next(e for e in edges if e.predicate == "biolink:functionally_associated_with")
+    assoc = next(e for e in edges if e.predicate == ALWAYS_PREDICATE)
     assert assoc.knowledge_level == "knowledge_assertion"
     assert assoc.agent_type == "automated_agent"
 
@@ -328,7 +328,7 @@ def test_transform_experiments_fires_directly_physically_interacts_with(mock_koz
     assert result is not None and result.edges is not None
     predicates = {e.predicate for e in result.edges}
     assert "biolink:directly_physically_interacts_with" in predicates
-    assert "biolink:functionally_associated_with" in predicates
+    assert ALWAYS_PREDICATE in predicates
     stringdb_experimental_scores = [
          e.stringdb_experimental_score for e in result.edges
          if e.predicate == "biolink:directly_physically_interacts_with"
@@ -345,7 +345,7 @@ def test_transform_coexpression_fires_coexpressed_with(mock_koza):
     assert result is not None and result.edges is not None
     predicates = {e.predicate for e in result.edges}
     assert "biolink:coexpressed_with" in predicates
-    assert "biolink:functionally_associated_with" in predicates
+    assert ALWAYS_PREDICATE in predicates
     stringdb_coexpression_scores = [
                      e.stringdb_coexpression_score for e in result.edges
                      if e.predicate == "biolink:coexpressed_with"
@@ -361,7 +361,7 @@ def test_transform_both_channels_fire(mock_koza):
     assert result is not None and result.edges is not None
     predicates = {e.predicate for e in result.edges}
     assert predicates == {
-        "biolink:functionally_associated_with",
+        ALWAYS_PREDICATE,
         "biolink:directly_physically_interacts_with",
         "biolink:coexpressed_with",
     }
@@ -378,7 +378,7 @@ def test_transform_conditional_edges_carry_correct_kl_at(mock_koza: KozaTransfor
         edge.predicate: (edge.knowledge_level, edge.agent_type)
         for edge in result.edges
     } == {
-        "biolink:functionally_associated_with": ("knowledge_assertion", "automated_agent"),
+        ALWAYS_PREDICATE: ("knowledge_assertion", "automated_agent"),
         "biolink:directly_physically_interacts_with": ("observation", "automated_agent"),
         "biolink:coexpressed_with": ("prediction", "computational_model"),
     }
@@ -393,7 +393,7 @@ def test_transform_non_predicate_channels_do_not_add_edges(mock_koza):
     )
     assert result is not None and result.edges is not None
     predicates = [e.predicate for e in result.edges]
-    assert predicates == ["biolink:functionally_associated_with"]
+    assert predicates == [ALWAYS_PREDICATE]
 
 
 def test_transform_dedupes_per_pair_per_predicate(mock_koza):
@@ -589,4 +589,4 @@ def test_transform_default_thresholds_no_channel_fire(mock_koza):
         mock_koza, _full_row(H1, H2, combined_score=750)
     )
     assert result is not None and result.edges is not None
-    assert [e.predicate for e in result.edges] == ["biolink:functionally_associated_with"]
+    assert [e.predicate for e in result.edges] == [ALWAYS_PREDICATE]

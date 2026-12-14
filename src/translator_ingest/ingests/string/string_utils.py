@@ -78,7 +78,7 @@ DEFAULT_THRESHOLDS: dict[str, int] = {
 # Functional KL/AT describes STRING's automated assertion of a functional
 # relationship, rather than the analysis methods used by its evidence channels.
 EDGE_KL_AT: dict[str, tuple[KnowledgeLevelEnum, AgentTypeEnum]] = {
-    "biolink:functionally_associated_with": (
+    ALWAYS_PREDICATE: (
         KnowledgeLevelEnum.knowledge_assertion,
         AgentTypeEnum.automated_agent,
     ),
@@ -93,13 +93,14 @@ EDGE_KL_AT: dict[str, tuple[KnowledgeLevelEnum, AgentTypeEnum]] = {
 }
 
 # Association class to instantiate per predicate.
-# `functionally_associated_with` uses the base `Association` class (no Protein-specific
+# ALWAYS_PREDICATE == `functionally_associated_with`
+# uses the base `Association` class (no Protein-specific
 # functional association class exists in the current biolink model).
 # `directly_physically_interacts_with` uses PairwiseMolecularInteraction.
 # `coexpressed_with` uses GeneToGeneCoexpressionAssociation (biolink rejects
 # coexpressed_with on PairwiseMolecularInteraction).
 PREDICATE_TO_ASSOCIATION_CLASS: dict[str, type[Association]] = {
-    "biolink:functionally_associated_with":       Association,
+    ALWAYS_PREDICATE:       Association,
     "biolink:directly_physically_interacts_with": PairwiseMolecularInteraction,
     "biolink:coexpressed_with":                   GeneToGeneCoexpressionAssociation,
 }
@@ -315,7 +316,7 @@ def make_string_ppi_edge(
         subject=subject_id,
         predicate=predicate,
         object=object_id,
-        stringdb_combined_score = score if predicate == "biolink:functionally_associated_with" else None,
+        stringdb_combined_score = score if predicate == ALWAYS_PREDICATE else None,
         stringdb_experimental_score = score if predicate == "biolink:directly_physically_interacts_with" else None,
         stringdb_coexpression_score = score if predicate == "biolink:coexpressed_with" else None,
         sources=build_association_knowledge_sources(primary=(INFORES_STRING, [source_record_url])),

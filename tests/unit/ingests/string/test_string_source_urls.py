@@ -14,6 +14,7 @@ from translator_ingest.ingests.string.string_utils import (
     string_network_url,
     string_source_record_url,
     string_version_from_source_dir,
+	ALWAYS_PREDICATE
 )
 
 
@@ -41,7 +42,7 @@ def test_serialized_pair_links(tmp_path: Path, protein1: str, protein2: str, tax
     graph = transform_string_ppi(context, record)
     assert graph is not None
     assert {edge.predicate for edge in graph.edges} == {
-        "biolink:functionally_associated_with",
+        ALWAYS_PREDICATE,
         "biolink:directly_physically_interacts_with",
         "biolink:coexpressed_with",
     }

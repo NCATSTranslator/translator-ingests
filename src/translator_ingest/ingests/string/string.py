@@ -74,7 +74,7 @@ def lookup_string_annotation(
     Look up the annotation of a STRING protein in the "string-2-annotation" Koza map,
     one "koza_transform.lookup" call per column of STRING_ANNOTATION_COLUMNS.
 
-    Multi-valued columns (e.g. "entrez_ids") are returned as their comma-separated
+    Multivalued columns (e.g. "entrez_ids") are returned as their comma-separated
     string. A column is None when the map has no entry for the protein (Koza's lookup
     then returns the protein identifier itself) or the entry leaves that column empty
     (e.g. "disease_id" for mouse and rat proteins).
@@ -110,7 +110,7 @@ def transform_string_ppi(
     'Protein' nodes and one to three edges per the 2026-07-17 edge model.
 
     Edge emission:
-      - always: biolink:functionally_associated_with (combined_score > 700)
+      - always: biolink:functionally_associated_with (combined_score > 700) == ALWAYS_PREDICATE
       - conditional: biolink:directly_physically_interacts_with (experiments > threshold)
       - conditional: biolink:coexpressed_with (coexpression > threshold)
 
