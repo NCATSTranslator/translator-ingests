@@ -5,6 +5,7 @@ from koza import KozaConfig
 from koza.io.yaml_loader import UniqueIncludeLoader
 
 from ..util import get_ingest_config_yaml_path, get_ingest_rig_yaml_path, ALL_SOURCE_IDS
+from translator_ingest.util import tablassert
 
 
 @pytest.mark.parametrize("source_id", ALL_SOURCE_IDS)
@@ -24,6 +25,9 @@ def test_valid_source_config_yaml(source_id):
 
 @pytest.mark.parametrize("source_id", ALL_SOURCE_IDS)
 def test_valid_rig_yaml(source_id):
+    # Tablassert passthroughs declare an upstream RIG instead of committing one; staging validates it.
+    if tablassert.declares(source_id):
+        return
     # get the path to a specific rig yaml file
     rig_yaml_file_path = get_ingest_rig_yaml_path(source_id)
     if rig_yaml_file_path is None:

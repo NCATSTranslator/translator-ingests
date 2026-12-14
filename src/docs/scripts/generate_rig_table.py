@@ -9,8 +9,10 @@ def find_rig_files(base_path):
     """Find all RIG YAML files in the ingests directory."""
     rig_files = []
     ingests_path = Path(base_path) / "src" / "translator_ingest" / "ingests"
+    staged_path = Path(base_path) / "docs" / "rigs"
+    search_path = staged_path if staged_path.is_dir() else ingests_path
 
-    for rig_file in ingests_path.rglob("*rig*.yaml"):
+    for rig_file in search_path.rglob("*rig*.yaml"):
         if rig_file.name.endswith("-rig.yaml") or rig_file.name.endswith("_rig.yaml"):
             rig_files.append(rig_file)
 
