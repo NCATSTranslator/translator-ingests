@@ -11,6 +11,7 @@ from types import ModuleType
 
 from translator_ingest.util.biolink import get_current_biolink_version
 from translator_ingest.util.logging_utils import get_logger, setup_logging
+from translator_ingest.util import tablassert
 
 from kghub_downloader.main import main as kghub_download
 
@@ -50,7 +51,10 @@ NORMALIZATION_STRICT_OVERRIDES: dict[str, bool] = {}
 
 
 def load_koza_config(source: str, pipeline_metadata: PipelineMetadata):
-    """Load koza config to get ingest-specific settings like max_edge_count."""
+    """Load ingest-specific settings, skipping Koza for a Tablassert declaration."""
+    if tablassert.declares(source):
+        pipeline_metadata.koza_config = {"max_edge_count": None}
+        return
     source_config_yaml_path = INGESTS_PARSER_PATH / source / f"{source}.yaml"
     config, _ = KozaRunner.from_config_file(
         str(source_config_yaml_path),
@@ -147,10 +151,13 @@ def get_transform_version(source: str) -> str:
     """
     ingest_dir = INGESTS_PARSER_PATH / source
     source_yaml = ingest_dir / f"{source}.yaml"
+    tablassert_yaml = ingest_dir / "tablassert.yaml"
 
     files_to_hash: list[Path] = sorted(ingest_dir.glob("*.py")) + sorted(ingest_dir.glob("*.json"))
     if source_yaml.exists():
         files_to_hash.append(source_yaml)
+    if tablassert_yaml.exists():
+        files_to_hash.append(tablassert_yaml)
 
     hasher = hashlib.sha256()
     for file_path in files_to_hash:
@@ -158,8 +165,19 @@ def get_transform_version(source: str) -> str:
     return hasher.hexdigest()[:8]
 
 # Download the source data for a source from the original location
-def download(pipeline_metadata: PipelineMetadata):
+def download(pipeline_metadata: PipelineMetadata, overwrite: bool = False):
     # Find the path to the source-specific download yaml
+    if tablassert.declares(pipeline_metadata.source):
+        config = tablassert.load(pipeline_metadata.source)
+        source_data_dir = get_source_data_directory(pipeline_metadata)
+        download_yaml = tablassert.write_download_yaml(config, pipeline_metadata.source_version, source_data_dir)
+        try:
+            report = kghub_download(yaml_file=str(download_yaml), output_dir=str(source_data_dir), ignore_cache=overwrite)
+            record_download_metadata(pipeline_metadata, report)
+        finally:
+            download_yaml.unlink(missing_ok=True)
+        return
+
     download_yaml_file = INGESTS_PARSER_PATH / pipeline_metadata.source / "download.yaml"
     # If the download yaml does not exist, assume it isn't needed for this source and back out
     if not download_yaml_file.exists():
@@ -202,6 +220,15 @@ def is_transform_complete(pipeline_metadata: PipelineMetadata):
     if not (nodes_file_path and nodes_file_path.exists()):
         return False
 
+    if tablassert.declares(pipeline_metadata.source):
+        if not (edges_file_path and edges_file_path.exists()):
+            logger.info(f"Transform {pipeline_metadata.source}: Tablassert edges output was not found.")
+            return False
+        rig_snapshot = tablassert.rig_snapshot_path(pipeline_metadata)
+        if not rig_snapshot.exists():
+            logger.info(f"Transform {pipeline_metadata.source}: KGX files exist but the RIG snapshot was not found.")
+            return False
+
     # Check if this is a nodes-only ingest based on max_edge_count
     max_edge_count = pipeline_metadata.koza_config.get('max_edge_count')
 
@@ -223,6 +250,9 @@ def is_transform_complete(pipeline_metadata: PipelineMetadata):
 def transform(pipeline_metadata: PipelineMetadata):
     source = pipeline_metadata.source
     logger.info(f"Starting transform for {source}")
+    if tablassert.declares(source):
+        tablassert.transform(pipeline_metadata)
+        return
 
     # the path to the source config yaml file for this specific ingest
     source_config_yaml_path = INGESTS_PARSER_PATH / source / f"{source}.yaml"
@@ -532,7 +562,8 @@ def generate_graph_metadata(pipeline_metadata: PipelineMetadata):
     test_data(pipeline_metadata)
 
     # Get KGXKnowledgeSource metadata from the rig file
-    data_source_info = get_kgx_source_from_rig(pipeline_metadata.source)
+    rig_path = tablassert.rig_snapshot_path(pipeline_metadata) if tablassert.declares(pipeline_metadata.source) else None
+    data_source_info = get_kgx_source_from_rig(pipeline_metadata.source, rig_path=rig_path)
     data_source_info.version = pipeline_metadata.source_version
 
     storage_url = (f"{INGESTS_STORAGE_URL}/{pipeline_metadata.source}/{pipeline_metadata.source_version}/"
@@ -640,7 +671,7 @@ def run_pipeline(source: str, transform_only: bool = False, overwrite: bool = Fa
     Path.mkdir(get_output_directory(pipeline_metadata), parents=True, exist_ok=True)
 
     # Download the source data
-    download(pipeline_metadata)
+    download(pipeline_metadata, overwrite=overwrite)
     # Carry the recorded download timestamp (either new or from a previous download) into the
     # pipeline metadata so it surfaces in the build and release metadata outputs.
     pipeline_metadata.source_download_date = get_recorded_download_date(pipeline_metadata)
