@@ -5,7 +5,6 @@ STRING protein–protein interaction ingest processing.
 import re
 from typing import Any
 from pathlib import Path
-from urllib.parse import urlencode
 
 from biolink_model.datamodel.pydanticmodel_v2 import (
     Association,
