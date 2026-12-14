@@ -1,3 +1,4 @@
+import json
 import re
 import yaml
 from datetime import datetime, timezone
@@ -7,7 +8,7 @@ from typing import Any, Dict
 
 from orion import KGXGraphMetadata, KGXKnowledgeSource
 
-from translator_ingest import INGESTS_PARSER_PATH
+from translator_ingest import INGESTS_PARSER_PATH, INGESTS_RELEASES_PATH
 
 # Matches a semantic version of the form MAJOR.MINOR.PATCH (e.g. "1.0.0").
 SEMANTIC_VERSION_PATTERN = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
@@ -179,3 +180,37 @@ def get_kgx_source_from_rig(source: str, rig_path: Path | None = None) -> KGXKno
         license=rig_source_info.get("terms_of_use_info", ""),
         url=rig_source_info.get("data_access_locations", "")
     )
+
+
+def get_kgx_source_from_release_metadata(source: str, release_metadata: PipelineMetadata) -> KGXKnowledgeSource:
+    """Reconstruct a Tablassert source from the provenance recorded in its own release.
+
+    This avoids fetching a historical upstream dataset or requiring a committed RIG. Ambiguous,
+    missing, or inconsistent released provenance fails rather than silently mis-citing the source.
+    """
+    if not release_metadata.release_version:
+        raise ValueError(f"Released provenance for {source} has no release version.")
+    graph_metadata_path = (
+        Path(INGESTS_RELEASES_PATH) / source / release_metadata.release_version / "graph-metadata.json"
+    )
+    if not graph_metadata_path.is_file():
+        raise IOError(f"Could not find released graph metadata for {source}: {graph_metadata_path}")
+    with graph_metadata_path.open("r", encoding="utf-8") as graph_metadata_file:
+        graph_metadata = json.load(graph_metadata_file)
+    matches = [
+        entry
+        for entry in graph_metadata.get("isBasedOn", [])
+        if entry.get("identifier", entry.get("id")) == source
+    ]
+    if len(matches) != 1:
+        raise ValueError(
+            f"Released graph metadata for {source} must contain exactly one isBasedOn entry for that source; "
+            f"found {len(matches)}."
+        )
+    entry = matches[0]
+    if entry.get("version") != release_metadata.source_version:
+        raise ValueError(
+            f"Released provenance for {source} records version {entry.get('version')!r}, but the release "
+            f"metadata records source version {release_metadata.source_version!r}."
+        )
+    return KGXKnowledgeSource.from_dict(entry)
