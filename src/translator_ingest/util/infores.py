@@ -13,6 +13,7 @@ from translator_ingest.util.logging_utils import get_logger
 logger = get_logger(__name__)
 
 INFORES_REGISTRY_PACKAGE = "information-resource-registry"
+PRIMARY_KNOWLEDGE_SOURCE_ROLE = "primary_knowledge_source"
 
 
 class InforesStatus(StrEnum):
@@ -66,13 +67,50 @@ def get_infores_catalog() -> InforesCatalog:
 
 
 def get_edge_infores_ids(edge: dict) -> set[str]:
-    """All infores ids in an edge's ``sources``"""
+    """All infores ids in an edge's ``sources``.
+
+    ``resource_id`` is required on every source, so a source without one is collected as ``""``,
+    the same as a null or empty id, and is then reported as invalid.
+
+    >>> sorted(get_edge_infores_ids({"sources": [{"resource_role": "primary_knowledge_source"}]}))
+    ['']
+    """
     infores_ids = set()
     for source in edge.get("sources") or []:
-        if "resource_id" in source:
-            infores_ids.add(source["resource_id"])
+        infores_ids.add(source.get("resource_id"))
         infores_ids.update(source.get("upstream_resource_ids") or [])
     return {infores_id if infores_id else "" for infores_id in infores_ids}
+
+
+class PrimarySourceProblem(StrEnum):
+    """Ways an edge can fail to name exactly one primary knowledge source."""
+
+    MISSING = "missing"
+    MULTIPLE = "multiple"
+
+
+def get_primary_source_problem(edge: dict) -> PrimarySourceProblem | None:
+    """Check that an edge's ``sources`` has exactly one ``primary_knowledge_source``.
+
+    Whether that source's infores is valid is checked separately, against the catalog, along with
+    every other infores id on the edge.
+
+    >>> primary = {"resource_id": "infores:bgee", "resource_role": PRIMARY_KNOWLEDGE_SOURCE_ROLE}
+    >>> get_primary_source_problem({"sources": [primary]}) is None
+    True
+    >>> get_primary_source_problem({"sources": []})
+    <PrimarySourceProblem.MISSING: 'missing'>
+    >>> get_primary_source_problem({"sources": [primary, primary]})
+    <PrimarySourceProblem.MULTIPLE: 'multiple'>
+    """
+    primary_count = sum(
+        1 for source in edge.get("sources") or [] if source.get("resource_role") == PRIMARY_KNOWLEDGE_SOURCE_ROLE
+    )
+    if primary_count == 0:
+        return PrimarySourceProblem.MISSING
+    if primary_count > 1:
+        return PrimarySourceProblem.MULTIPLE
+    return None
 
 
 @dataclass(frozen=True)

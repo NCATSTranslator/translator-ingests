@@ -8,8 +8,10 @@ from translator_ingest.util.infores import (
     InforesCatalog,
     InforesStatus,
     InforesValidationResult,
+    PrimarySourceProblem,
     check_infores_ids,
     get_edge_infores_ids,
+    get_primary_source_problem,
 )
 
 
@@ -90,6 +92,11 @@ def catalog() -> InforesCatalog:
             {"sources": [{"resource_id": "infores:bgee", "upstream_resource_ids": [None]}]},
             {"infores:bgee", ""},
         ),
+        (
+            # resource_id is required, so a source without one is collected as "" and reported as invalid
+            {"sources": [{"resource_role": "primary_knowledge_source"}]},
+            {""},
+        ),
     ],
 )
 def test_get_edge_infores_ids(edge: dict, expected: set[str]):
@@ -148,3 +155,28 @@ def test_provenance(catalog: InforesCatalog):
         "package": "information-resource-registry",
         "version": "1.0.0",
     }
+
+
+PRIMARY = {"resource_id": "infores:bgee", "resource_role": "primary_knowledge_source"}
+AGGREGATOR = {"resource_id": "infores:diseases", "resource_role": "aggregator_knowledge_source"}
+SUPPORTING = {"resource_id": "infores:medlineplus", "resource_role": "supporting_data_source"}
+
+
+@pytest.mark.parametrize(
+    "edge,expected",
+    [
+        ({"sources": [PRIMARY]}, None),
+        ({"sources": [AGGREGATOR, PRIMARY, SUPPORTING]}, None),
+        # a primary source with a bad id still counts as a primary; the catalog check reports the id
+        ({"sources": [{"resource_id": "infores:typo", "resource_role": "primary_knowledge_source"}]}, None),
+        ({"subject": "A:1", "predicate": "biolink:related_to", "object": "B:2"}, PrimarySourceProblem.MISSING),
+        ({"sources": None}, PrimarySourceProblem.MISSING),
+        ({"sources": []}, PrimarySourceProblem.MISSING),
+        # the first source is not assumed to be the primary one
+        ({"sources": [AGGREGATOR, SUPPORTING]}, PrimarySourceProblem.MISSING),
+        ({"sources": [{"resource_id": "infores:bgee"}]}, PrimarySourceProblem.MISSING),
+        ({"sources": [PRIMARY, {**PRIMARY, "resource_id": "infores:diseases"}]}, PrimarySourceProblem.MULTIPLE),
+    ],
+)
+def test_get_primary_source_problem(edge: dict, expected: PrimarySourceProblem | None):
+    assert get_primary_source_problem(edge) == expected

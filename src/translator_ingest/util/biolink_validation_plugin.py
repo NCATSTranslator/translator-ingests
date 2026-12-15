@@ -367,29 +367,8 @@ class BiolinkValidationPlugin(ValidationPlugin):
                         message=f"Edge at /{path} has invalid CURIE format for {field} '{identifier}'",
                     )
 
-        # Check for knowledge source attribution
-        if "sources" not in edge_obj:
-            yield ValidationResult(
-                type="biolink-model validation",
-                severity=Severity.INFO,
-                instance=edge_obj,
-                instantiates=context.target_class,
-                message=f"Edge at /{path} is missing knowledge source attribution ('sources' field)",
-            )
-        else:
-            sources = edge_obj["sources"]
-            if isinstance(sources, list) and len(sources) > 0:
-                # Check first source for proper structure
-                primary_source = sources[0]
-                if isinstance(primary_source, dict):
-                    if "resource_id" not in primary_source:
-                        yield ValidationResult(
-                            type="biolink-model validation",
-                            severity=Severity.WARN,
-                            instance=edge_obj,
-                            instantiates=context.target_class,
-                            message=f"Edge at /{path} primary source missing 'resource_id'",
-                        )
+        # Knowledge source attribution (sources, primary knowledge source, infores ids) is checked over
+        # every edge in validate_biolink_kgx, not here, because this plugin only sees a sample of large files.
 
     def process(self, instance: Any, context: ValidationContext) -> Iterator[ValidationResult]:
         """Perform Biolink Model validation on KGX data.

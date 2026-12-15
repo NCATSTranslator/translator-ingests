@@ -37,7 +37,7 @@ from translator_ingest.util.transform_utils import entity_id
 
 from translator_ingest.util.logging_utils import get_logger
 
-INFORES_GENETICSKP = "infores:geneticskp"
+INFORES_GENETICSKP = "infores:genetics-data-provider"
 GENETICSKP_SOURCES = build_association_knowledge_sources(primary=INFORES_GENETICSKP)
 
 logger = get_logger(__name__)
