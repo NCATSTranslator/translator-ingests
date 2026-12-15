@@ -48,3 +48,26 @@ jobs:
       - name: run tests
         run: make test
 
+  # Tests against live external services (SIGNOR, DrugCentral, Ubergraph).
+  # Non-blocking: a service refusing connections from GitHub runners must not
+  # gate merges, but failures stay visible in the job log.
+  test-integration:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v9.0.0
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: run integration tests
+        run: make test-integration
+
