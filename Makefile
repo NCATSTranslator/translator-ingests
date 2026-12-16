@@ -29,8 +29,10 @@ endif
 # (2) pandas/HTML previews truncate long cell text and often split words mid-token
 # (truncation can leave a substring that looks like a misspelling of a longer word),
 # (3) acronyms and external vocabulary tokens in analysis cells add more noise.
+# (4) Embedded Koza mapping files (assumed to be under 'maps' subdirectories)
+# may sometimes have weird data strings but those # generally need to be left alone.
 # Prefer spell-checking .py, .yaml, and prose docs instead.
-CODESPELL_SKIP := ./data/*,**/site-packages,**/*.ipynb
+CODESPELL_SKIP := ./data/*,**/site-packages,**/*.ipynb,**/eda,**/maps
 
 # Include additional makefiles
 include rig.Makefile
