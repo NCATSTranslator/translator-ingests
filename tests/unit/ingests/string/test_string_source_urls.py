@@ -12,7 +12,7 @@ from koza.model.writer import WriterConfig
 from translator_ingest.ingests.string.string import transform_string_ppi
 from translator_ingest.ingests.string.string_utils import (
     string_network_url,
-    string_source_record_url,
+    string_source_record_urls,
     string_version_from_source_dir,
 	ALWAYS_PREDICATE
 )
@@ -49,46 +49,34 @@ def test_serialized_pair_links(tmp_path: Path, protein1: str, protein2: str, tax
     context.write(*graph.nodes, *graph.edges)
     writer.finalize()
     written = [json.loads(line) for line in (tmp_path / "string_edges.jsonl").read_text().splitlines()]
-    urls = set()
+    url_lists = set()
     for edge in written:
         assert len(edge["sources"]) == 1
         source = edge["sources"][0]
         assert source["resource_id"] == "infores:string"
         assert source["resource_role"] == "primary_knowledge_source"
-        assert len(source["source_record_urls"]) == 1
-        urls.update(source["source_record_urls"])
-    assert len(urls) == 1
-    url = urls.pop()
+        url_lists.add(tuple(source["source_record_urls"]))
+    assert len(url_lists) == 1
+    urls = list(url_lists.pop())
 
-    #
-    # Deprecated source_record_url formatting
-    #
-    # parsed = urlsplit(url)
-    # assert parsed.scheme == "https"
-    # assert parsed.netloc == "version-12-0.string-db.org"
-    # assert parsed.path == "/cgi/network"
-    # assert parse_qs(parsed.query) == {
-    #     "identifiers": ["\r".join(sorted([protein1, protein2]))],
-    #     "species": [taxon],
-    #     "network_flavor": ["evidence"],
-    #     "network_type": ["functional"],
-    #     "required_score": ["0"],
-    #     "add_color_nodes": ["0"],
-    #     "add_white_nodes": ["0"],
-    # }
-    # assert "%0D" in url
-
-    url.startswith("https://string-db.org/interaction/")
-    assert url == string_source_record_url(protein1, protein2)
+    # Interaction page first, subject network page second
+    low, high = sorted([protein1, protein2])
+    assert urls == [
+        f"https://string-db.org/interaction/{low}/{high}",
+        f"https://string-db.org/network/{protein1}",
+    ]
+    assert urls == string_source_record_urls(protein1, protein2)
+    assert string_source_record_urls(protein2, protein1)[0] == urls[0]
+    url = urls[0]
 
     assert transform_string_ppi(context, record | {"protein1": protein2, "protein2": protein1}) is None
 
     other = transform_string_ppi(context, record | {"protein2": protein2 + "9"})
     assert other is not None
-    assert other.edges[0].sources[0].source_record_urls != [url]
+    assert other.edges[0].sources[0].source_record_urls[0] != url
     graph.edges[0].sources[0].source_record_urls.append("https://example.org/changed")
-    assert graph.edges[1].sources[0].source_record_urls == [url]
-    assert other.edges[0].sources[0].source_record_urls != [url]
+    assert graph.edges[1].sources[0].source_record_urls == urls
+    assert other.edges[0].sources[0].source_record_urls[0] != url
 
 
 @pytest.mark.parametrize(
@@ -103,7 +91,7 @@ def test_serialized_pair_links(tmp_path: Path, protein1: str, protein2: str, tax
 def test_pair_url_rejects_invalid_or_mixed_taxa(protein1: str, protein2: str) -> None:
     """Never produce a species-disambiguated URL for an invalid pair."""
     with pytest.raises(ValueError):
-        string_source_record_url(protein1, protein2)
+        string_source_record_urls(protein1, protein2)
 
 
 @pytest.mark.parametrize(

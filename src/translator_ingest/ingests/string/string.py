@@ -37,7 +37,7 @@ from translator_ingest.ingests.string.string_utils import (
     parse_string_protein_id,
     edges_for_row,
     sorted_pair_key,
-    string_source_record_url,
+    string_source_record_urls,
     string_version_from_source_dir,
     make_string_ppi_edge,
     EDGE_KL_AT,
@@ -211,12 +211,12 @@ def transform_string_ppi(
         equivalent_identifiers=object_equivalents,
     )
 
-    source_record_url = string_source_record_url(record["protein1"], record["protein2"])
+    source_record_urls = string_source_record_urls(record["protein1"], record["protein2"])
     edges = [
         make_string_ppi_edge(
             subject_id, pred, score, object_id,
             *EDGE_KL_AT[pred],
-            source_record_url=source_record_url,
+            source_record_urls=source_record_urls,
         )
         for pred, score in new_edges
     ]

@@ -184,62 +184,31 @@ def parse_string_protein_id(string_id: str) -> tuple[str, str]:
     return f"ENSEMBL:{ensp}", taxon_curie
 
 
-# deprecated method signature
-# def string_source_record_url(protein1: str, protein2: str, version: str) -> str:
+def string_source_record_urls(protein1: str, protein2: str) -> list[str]:
+    """Build source record URLs for one STRING row from its raw STRING IDs.
 
-def string_source_record_url(protein1: str, protein2: str) -> str:
-    """Build a URL requesting a functional evidence network for two raw STRING IDs.
-
-    Preserve the source's taxon-prefixed protein identifiers, before any node
-    normalization. Canonical ordering makes symmetric rows share a URL. Request
-    no added neighbors or display score cutoff to focus on the ingested pair.
-    The intended view shows pair-level evidence shared by every predicate derived
-    from the row; it is not a predicate-specific assertion page.
+    The pair-specific interaction page comes first, as the most useful page for
+    the edge. The subject protein's network page follows as broader context.
+    Canonical ordering of the pair makes symmetric rows share the interaction
+    URL. Both pages use the taxon-prefixed protein identifiers from the source,
+    before node normalization.
 
     >>> first = "9606.ENSP00000478725"
     >>> second = "9606.ENSP00000478289"
-    >>> url = string_source_record_url(first, second)
-    url.startswith("https://string-db.org/interaction/")
+    >>> string_source_record_urls(first, second)
+    ['https://string-db.org/interaction/9606.ENSP00000478289/9606.ENSP00000478725', 'https://string-db.org/network/9606.ENSP00000478725']
+    >>> string_source_record_urls(second, first)[0] == string_source_record_urls(first, second)[0]
     True
     """
-    #
-    # Deprecated source_record_url format
-    # The host is the
-    # stable host of the ingested release (see string_network_url).
-    # URL parameters follow STRING's linking documentation:
-    # https://string-db.org/help/api/#linking-to-the-search-results-page
-    #
-    # >>> first = "9606.ENSP00000478725"
-    # >>> second = "9606.ENSP00000478289"
-    # >>> url = string_source_record_url(first, second, "v12.0")
-    # >>> url.startswith("https://version-12-0.string-db.org/cgi/network?")
-    # True
-    # >>> "identifiers=9606.ENSP00000478289%0D9606.ENSP00000478725" in url
-    # True
-    # >>> url == string_source_record_url(second, first, "v12.0")
-    # True
-    # """
     _, subject_taxon = parse_string_protein_id(protein1)
     _, object_taxon = parse_string_protein_id(protein2)
     if subject_taxon != object_taxon:
         raise ValueError(f"Cross-species pair in STRING row: {protein1!r} vs {protein2!r}")
-
-    # Deprecated parameterized call
-    # parameters = {
-    #     "identifiers": "\r".join(sorted((protein1, protein2))),
-    #     "species": protein1.partition(".")[0],
-    #     "network_flavor": "evidence",
-    #     "network_type": "functional",
-    #     "required_score": 0,
-    #     "add_color_nodes": 0,
-    #     "add_white_nodes": 0,
-    # }
-    # return f"{string_network_url(version)}?{urlencode(parameters)}"
-
-    # Using simplified source_record_url format
-    # e.g. https://string-db.org/interaction/9606.ENSP00000009530/9606.ENSP00000378786
-    return f"https://string-db.org/interaction/{protein1}/{protein2}"
-
+    low, high = sorted((protein1, protein2))
+    return [
+        f"https://string-db.org/interaction/{low}/{high}",
+        f"https://string-db.org/network/{protein1}",
+    ]
 
 
 def edges_for_row(record: dict[str, Any]) -> list[tuple[str, int]]:
@@ -299,7 +268,7 @@ def make_string_ppi_edge(
     object_id: str,
     knowledge_level: KnowledgeLevelEnum,
     agent_type: AgentTypeEnum,
-    source_record_url: str,
+    source_record_urls: list[str],
 ) -> Association:
     """
     Construct one STRING PPI edge, dispatching to the correct biolink Association
@@ -318,7 +287,7 @@ def make_string_ppi_edge(
         stringdb_combined_score = score if predicate == ALWAYS_PREDICATE else None,
         stringdb_experimental_score = score if predicate == "biolink:directly_physically_interacts_with" else None,
         stringdb_coexpression_score = score if predicate == "biolink:coexpressed_with" else None,
-        sources=build_association_knowledge_sources(primary=(INFORES_STRING, [source_record_url])),
+        sources=build_association_knowledge_sources(primary=(INFORES_STRING, source_record_urls)),
         knowledge_level=knowledge_level,
         agent_type=agent_type,
     )
