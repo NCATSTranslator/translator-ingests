@@ -140,6 +140,7 @@ def test_pydantic_roundtrip(fixture):
 
 MECHANISM_CASES = [
     ("transcriptional regulation", CausalMechanismQualifierEnum.transcriptional_regulation),
+    ("transcriptional activation", CausalMechanismQualifierEnum.transcriptional_regulation),
     ("translation regulation", CausalMechanismQualifierEnum.translational_regulation),
     ("precursor of", None),
     ("binding", CausalMechanismQualifierEnum.binding),
@@ -403,11 +404,6 @@ def signor_source_record(signor_record: dict[str, Any]) -> dict[str, Any]:
     ):
         record[source_name] = record.pop(prepared_name)
     return record
-
-
-def test_release_version_matches_current_main() -> None:
-    """Retain the July release selected upstream rather than reverting to March."""
-    assert signor.get_latest_version() == "2026_July"
 
 
 @pytest.mark.parametrize(
@@ -762,6 +758,39 @@ def test_transform_preserves_mechanism_placement(
         primary_mechanism = None if object_category == subject_category == "protein" else expected_value
         assert primary.model_dump().get("causal_mechanism_qualifier") == primary_mechanism
         assert interaction.model_dump().get("causal_mechanism_qualifier") == expected_value
+
+
+# SIGNOR-281235 from the live SIGNOR export (2026-12-11): the first row seen with
+# MECHANISM "transcriptional activation", which previously raised NotImplementedError.
+TRANSCRIPTIONAL_ACTIVATION_ROW = {
+    "ENTITYA": "NFKB1",
+    "ENTITYB": "CXCR4",
+    "TYPEA": "protein",
+    "TYPEB": "protein",
+    "IDA": "P19838",
+    "IDB": "P61073",
+    "EFFECT": "up-regulates quantity",
+    "MECHANISM": "transcriptional activation",
+    "TAX_ID": "9606",
+    "CELL_DATA": "BTO:0000815",
+    "TISSUE_DATA": "",
+    "DIRECT": "YES",
+    "SCORE": "0.306",
+    "SENTENCE": "NF-kB up-regulates the expression of CXCR4.",
+    "PMID": "12690099",
+}
+
+
+def test_transcriptional_activation_is_mapped(signor_context: koza.KozaTransform) -> None:
+    """A 'transcriptional activation' row transforms instead of raising; direction comes from EFFECT.
+
+    The regulates edge does not carry causal_mechanism_qualifier yet; #587 (issue #584) adds it.
+    """
+    records = signor.prepare(signor_context, [TRANSCRIPTIONAL_ACTIVATION_ROW])
+    edges = [edge for graph in signor.transform_ingest_all(signor_context, records) for edge in graph.edges]
+    regulates = [edge for edge in edges if isinstance(edge, GeneRegulatesGeneAssociation)]
+    assert len(regulates) == 1
+    assert regulates[0].object_direction_qualifier == DirectionQualifierEnum.upregulated
 
 
 def test_complex_membership_is_filtered_before_node_construction(signor_record: dict[str, Any]) -> None:

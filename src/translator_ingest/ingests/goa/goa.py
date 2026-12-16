@@ -179,7 +179,7 @@ def transform_record(koza: koza.KozaTransform, record: dict[str, Any]) -> Iterab
     go_id = record["GO_ID"]  # GO term identifier
     aspect = record["Aspect"]  # P (Process), F (Function), C (Component)
     db_object_symbol = record["DB_Object_Symbol"]  # Gene symbol
-    qualifier = record["Qualifier"]  # Can contain "NOT" for negative associations
+    qualifier = record["Qualifier"]  # Pipe-separated, e.g. "enables" or "NOT|enables"
     # Pipe-separated publication references
     # Only retain valid PMIDs per RIG guidance (exclude GO_REF, ISBN, Reactome, etc.)
     db_references_raw = record.get("DB_Reference", "")
@@ -187,6 +187,11 @@ def transform_record(koza: koza.KozaTransform, record: dict[str, Any]) -> Iterab
     evidence_code = record["Evidence_Code"]  # GO evidence code (EXP, IEA, etc.)
     db_object_name = record["DB_Object_Name"]  # Full gene name/description
     assigned_by = record.get("Assigned_By")
+
+    # Negated (NOT) annotations are not ingested, per the Translator policy on negated edges
+    # agreed at the DINGO WG meeting of 28-July-2026 (see issues #473 and #474)
+    if "NOT" in qualifier.split("|"):
+        return None
 
     # Determine Biolink class based on the database source
     # The DB field contains the database name (e.g., "UniProtKB"), not the DB_Object_ID
@@ -226,11 +231,7 @@ def transform_record(koza: koza.KozaTransform, record: dict[str, Any]) -> Iterab
 
     # Get predicate from qualifier mapping (primary) or aspect mapping (fallback)
     # The qualifier field contains the actual relationship type, which is more specific than the aspect
-    # Handle NOT qualifiers by extracting the base qualifier
-    base_qualifier = qualifier.replace("NOT|", "") if qualifier.startswith("NOT|") else qualifier
-
-    # Try to get predicate from qualifier first
-    predicate = QUALIFIER_TO_PREDICATE.get(base_qualifier)
+    predicate = QUALIFIER_TO_PREDICATE.get(qualifier)
 
     # Fallback to aspect-based predicate if qualifier not recognized
     if not predicate:
@@ -283,7 +284,6 @@ def transform_record(koza: koza.KozaTransform, record: dict[str, Any]) -> Iterab
             subject=entity.id,
             predicate=predicate,
             object=go_term.id,
-            negated="NOT" in qualifier,  # Handle negative associations from the GAF qualifier field
             has_evidence_of_type=[f"ECO:{evidence_code}"],  # Biolink pydantic model centric: Formats evidence as ECO CURIE
             publications=publications_list,
             # Manual QA 1 fix: removed aggregator_knowledge_source per Matt's comment
@@ -301,7 +301,6 @@ def transform_record(koza: koza.KozaTransform, record: dict[str, Any]) -> Iterab
             subject=entity.id,
             predicate=predicate,
             object=go_term.id,
-            negated="NOT" in qualifier,  # Handle negative associations from the GAF qualifier field
             has_evidence_of_type=[f"ECO:{evidence_code}"],  # Biolink pydantic model centric: Formats evidence as ECO CURIE
             publications=publications_list,
             # Manual QA 1 fix: removed aggregator_knowledge_source per Matt's comment

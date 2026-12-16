@@ -1,3 +1,10 @@
+import doctest
+import tempfile
+from collections import Counter
+from contextlib import AbstractContextManager, nullcontext
+from pathlib import Path
+
+import polars as pl
 import pytest
 from biolink_model.datamodel.pydanticmodel_v2 import (
     AgentTypeEnum,
@@ -22,27 +29,127 @@ from biolink_model.datamodel.pydanticmodel_v2 import (
 from koza.runner import KozaRunner, KozaTransformHooks
 
 from tests.unit.ingests import MockKozaWriter
+from translator_ingest.ingests.semmeddb import text_locations as text_locations_module
 from translator_ingest.ingests.semmeddb.semmeddb import (
-    PUBLICATIONS_CAP_THRESHOLD,
-    _cap_publications,
+    MAX_PUBLICATIONS_PER_EDGE,
+    VERDICT_ARTIFACT_COLUMNS,
+    VERDICT_ARTIFACT_FILENAME,
     _extract_supporting_studies,
     _has_bte_excluded_predicate,
     _make_node,
+    get_latest_version,
+    load_verdicts,
+    on_begin_filter_edges,
+    on_end_filter_edges,
     transform_semmeddb_edge,
+)
+from translator_ingest.ingests.semmeddb.text_locations import (
+    TEXT_LOCATION_ARTIFACT_FILENAME,
+    evidence_fingerprint,
 )
 
 FOUR_PUBS = ["PMID:11111111", "PMID:22222222", "PMID:33333333", "PMID:44444444"]
 
+# Column order of the LLM PMID-checker results parquet the transform reads.
+VERDICT_SCHEMA: dict[str, pl.DataType] = {column: pl.String() for column in VERDICT_ARTIFACT_COLUMNS}
 
-def _create_test_runner(record: dict) -> list:
-    """Run a single record through the transform and return emitted entities."""
+
+def _verdict(
+    pmid: str,
+    support: str = "no",
+    subject: str = "CHEBI:15365",
+    predicate: str = "biolink:treats_or_applied_or_studied_to_treat",
+    obj: str = "MONDO:0005148",
+) -> dict[str, str]:
+    """Return one verdict row, keyed like _base_record's edge by default."""
+    return {
+        "subject_curie": subject,
+        "predicate": predicate,
+        "object_curie": obj,
+        "PMID": pmid,
+        "support": support,
+    }
+
+
+def _write_verdict_artifact(directory: Path, verdicts: list[dict[str, str]]) -> None:
+    """Write the verdict parquet the transform loads from its input files directory."""
+    pl.DataFrame(verdicts, schema=VERDICT_SCHEMA).write_parquet(directory / VERDICT_ARTIFACT_FILENAME)
+
+
+# Columns of the published text-location parquet, written out so the tests pin its layout.
+TEXT_LOCATION_SCHEMA: dict[str, pl.DataType] = {
+    "kg2_id": pl.String(),
+    "evidence_fingerprint": pl.UInt64(),
+    "subject_start": pl.Int32(),
+    "subject_end": pl.Int32(),
+    "object_start": pl.Int32(),
+    "object_end": pl.Int32(),
+}
+TextLocationRow = dict[str, str | int]
+
+# kg2_ids entries as KG2 writes them, in the artifact's sort order. Records use BASE_KG2_ID.
+BEFORE_KG2_ID = "CHEBI:15365---SEMMEDDB:prevents---None---None---None---MONDO:0005148---SEMMEDDB:"
+BASE_KG2_ID = "CHEBI:15365---SEMMEDDB:treats---None---None---None---MONDO:0005148---SEMMEDDB:"
+AFTER_KG2_ID = "UMLS:C0004057---SEMMEDDB:treats---None---None---None---MONDO:0005148---SEMMEDDB:"
+EVIDENCE = {"sentence": "Aspirin treats diabetes in adults.", "subject score": "1000", "object score": "888"}
+# The (subject, object) location of each PMID's EVIDENCE. Each PMID gets its own, so a row that
+# lands on the wrong evidence shows up.
+SPANS_BY_PMID = {pmid: ([n, n + 7], [n + 15, n + 23]) for n, pmid in enumerate(FOUR_PUBS)}
+NOT_LOCATED = (None, None)
+
+
+def _location_row(pmid: str, kg2_id: str = BASE_KG2_ID) -> TextLocationRow:
+    """Return the text-location row that gives a PMID's EVIDENCE its SPANS_BY_PMID spans under a kg2_id."""
+    (subject_start, subject_end), (object_start, object_end) = SPANS_BY_PMID[pmid]
+    return {
+        "kg2_id": kg2_id,
+        "evidence_fingerprint": evidence_fingerprint(pmid, EVIDENCE),
+        "subject_start": subject_start,
+        "subject_end": subject_end,
+        "object_start": object_start,
+        "object_end": object_end,
+    }
+
+
+def _write_text_location_artifact(directory: Path, locations: list[TextLocationRow]) -> None:
+    """Write the text-location parquet the transform loads, sorted by kg2_id like the real one."""
+    frame = pl.DataFrame(locations, schema=TEXT_LOCATION_SCHEMA).sort("kg2_id")
+    frame.write_parquet(directory / TEXT_LOCATION_ARTIFACT_FILENAME)
+
+
+def _create_test_runner(
+    record: dict,
+    verdicts: list[dict[str, str]] | None = None,
+    check_coverage: bool = False,
+    write_artifact: bool = True,
+    text_locations: list[TextLocationRow] | None = None,
+) -> list:
+    """Run a single record through the transform and return emitted entities.
+
+    The transform loads the PMID-checker verdicts in its on_data_begin hook, so every run needs
+    an artifact; with no ``verdicts`` it is empty, meaning no publication is rejected. The
+    on_data_end hook, which enforces the coverage guard, only runs when ``check_coverage`` is set.
+    ``write_artifact`` is set to False to run without an artifact at all, which is what an
+    unfiltered run does. The text-location artifact is always written, empty unless
+    ``text_locations`` is given, because the transform loads it in every mode.
+    """
     writer = MockKozaWriter()
-    runner = KozaRunner(
-        data=[record],
-        writer=writer,
-        hooks=KozaTransformHooks(transform_record=[transform_semmeddb_edge]),
+    hooks = KozaTransformHooks(
+        on_data_begin=[on_begin_filter_edges],
+        transform_record=[transform_semmeddb_edge],
+        on_data_end=[on_end_filter_edges] if check_coverage else [],
     )
-    runner.run()
+    with tempfile.TemporaryDirectory() as input_files_dir:
+        if write_artifact:
+            _write_verdict_artifact(Path(input_files_dir), verdicts or [])
+        _write_text_location_artifact(Path(input_files_dir), text_locations or [])
+        runner = KozaRunner(
+            data=[record],
+            writer=writer,
+            hooks=hooks,
+            input_files_dir=Path(input_files_dir),
+        )
+        runner.run()
     return writer.items
 
 
@@ -407,7 +514,7 @@ def test_extract_supporting_studies():
             "object score": "850",
         },
     }
-    result = _extract_supporting_studies(publications_info)
+    result = _extract_supporting_studies(publications_info, {}, Counter())
     assert result is not None
     assert len(result) == 1
 
@@ -428,8 +535,8 @@ def test_extract_supporting_studies():
 
 def test_extract_supporting_studies_empty():
     """_extract_supporting_studies returns None for empty/None input."""
-    assert _extract_supporting_studies({}) is None
-    assert _extract_supporting_studies(None) is None
+    assert _extract_supporting_studies({}, {}, Counter()) is None
+    assert _extract_supporting_studies(None, {}, Counter()) is None
 
 
 def test_edge_with_publications_info():
@@ -456,58 +563,280 @@ def test_edge_with_publications_info():
 
 
 # ---------------------------------------------------------------------------
+# PMID-checker verdict filtering
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "support,expected_publications",
+    [
+        ("no", [p for p in FOUR_PUBS if p != FOUR_PUBS[0]]),
+        ("maybe", [p for p in FOUR_PUBS if p != FOUR_PUBS[0]]),
+        ("yes", FOUR_PUBS),
+        ("no_abstract", FOUR_PUBS),
+        # support values are compared case- and whitespace-insensitively
+        (" NO ", [p for p in FOUR_PUBS if p != FOUR_PUBS[0]]),
+    ],
+)
+def test_verdict_support_values(support: str, expected_publications: list[str]):
+    """Only 'no' and 'maybe' drop a publication; other verdicts keep it."""
+    entities = _create_test_runner(_base_record(), verdicts=[_verdict(FOUR_PUBS[0], support)])
+    association = [e for e in entities if isinstance(e, Association)][0]
+    assert association.publications == expected_publications
+
+
+def test_publication_without_a_verdict_is_kept():
+    """A PMID the checker never judged has no verdict row, and no verdict means keep."""
+    entities = _create_test_runner(_base_record(), verdicts=[_verdict("PMID:99999999", "no")])
+    association = [e for e in entities if isinstance(e, Association)][0]
+    assert association.publications == FOUR_PUBS
+
+
+BASE_EDGE_KEY = ("CHEBI:15365", "biolink:treats_or_applied_or_studied_to_treat", "MONDO:0005148")
+
+
+def test_load_verdicts_groups_rejected_pmids_per_edge(tmp_path):
+    """Both rejecting verdicts of an edge land in its set, and another edge keeps its own."""
+    _write_verdict_artifact(tmp_path, [
+        _verdict(FOUR_PUBS[0], "no"),
+        _verdict(FOUR_PUBS[1], "maybe"),
+        _verdict(FOUR_PUBS[2], "yes"),
+        _verdict(FOUR_PUBS[3], "no", subject="CHEBI:999999"),
+    ])
+
+    index = load_verdicts(tmp_path / VERDICT_ARTIFACT_FILENAME)
+
+    assert index[BASE_EDGE_KEY] == {FOUR_PUBS[0], FOUR_PUBS[1]}
+    assert index[("CHEBI:999999", BASE_EDGE_KEY[1], BASE_EDGE_KEY[2])] == {FOUR_PUBS[3]}
+
+
+def test_load_verdicts_marks_an_edge_without_rejections_as_covered(tmp_path):
+    """An edge whose verdicts all keep still counts as covered, mapped to None."""
+    _write_verdict_artifact(tmp_path, [_verdict(FOUR_PUBS[0], "yes")])
+
+    assert load_verdicts(tmp_path / VERDICT_ARTIFACT_FILENAME) == {BASE_EDGE_KEY: None}
+
+
+def test_unfiltered_run_keeps_rejected_publications_and_needs_no_artifact(monkeypatch):
+    """SEMMEDDB_UNFILTERED regenerates the pre-filter edge set, so nothing is dropped or required."""
+    monkeypatch.setattr("translator_ingest.ingests.semmeddb.semmeddb.PMID_FILTER_ENABLED", False)
+
+    entities = _create_test_runner(
+        _base_record(),
+        verdicts=[_verdict(pmid, "no") for pmid in FOUR_PUBS],
+        check_coverage=True,
+        write_artifact=False,
+    )
+
+    association = [e for e in entities if isinstance(e, Association)][0]
+    assert association.publications == FOUR_PUBS
+
+
+def test_unfiltered_run_reports_its_own_source_version(monkeypatch):
+    """A filtered and an unfiltered build must never share a directory or a build version."""
+    assert get_latest_version() == "semmeddb-2023-kg2.10.3"
+
+    monkeypatch.setattr("translator_ingest.ingests.semmeddb.semmeddb.PMID_FILTER_ENABLED", False)
+
+    assert get_latest_version() == "semmeddb-2023-kg2.10.3-unfiltered"
+
+
+def test_verdicts_for_another_edge_do_not_apply():
+    """Verdicts are keyed per edge, so the same PMID on a different edge is untouched."""
+    entities = _create_test_runner(
+        _base_record(), verdicts=[_verdict(FOUR_PUBS[0], "no", subject="CHEBI:999999")]
+    )
+    association = [e for e in entities if isinstance(e, Association)][0]
+    assert association.publications == FOUR_PUBS
+
+
+def test_edge_dropped_when_every_publication_is_rejected():
+    """An edge that loses all of its publications is not emitted, and neither are its nodes."""
+    entities = _create_test_runner(
+        _base_record(), verdicts=[_verdict(pmid, "no") for pmid in FOUR_PUBS]
+    )
+    assert entities == []
+
+
+def test_verdicts_match_the_remapped_predicate():
+    """Verdicts were produced after PREDICATE_REMAP, so they key on the emitted predicate."""
+    record = _base_record(predicate="biolink:preventative_for_condition")
+    entities = _create_test_runner(
+        record,
+        verdicts=[_verdict(FOUR_PUBS[0], "no", predicate="biolink:treats_or_applied_or_studied_to_treat")],
+    )
+    association = [e for e in entities if isinstance(e, Association)][0]
+    assert association.publications == [p for p in FOUR_PUBS if p != FOUR_PUBS[0]]
+
+
+def test_rejected_publication_drops_its_supporting_study():
+    """A rejected PMID is removed from publications_info, so no study result is built for it."""
+    pub_info = {pmid: {"sentence": f"Sentence for {pmid}"} for pmid in FOUR_PUBS}
+    record = _base_record(publications_info=pub_info)
+    entities = _create_test_runner(record, verdicts=[_verdict(FOUR_PUBS[0], "no")])
+    association = [e for e in entities if isinstance(e, Association)][0]
+
+    study = list(association.has_supporting_studies.values())[0]
+    supporting_pmids = {result.xref[0] for result in study.has_study_results}
+    assert supporting_pmids == set(FOUR_PUBS[1:])
+
+
+def test_coverage_guard_raises_when_no_edge_has_a_verdict():
+    """An artifact whose keys do not match the emitted edges must fail, not silently pass."""
+    with pytest.raises(RuntimeError, match="verdict coverage"):
+        _create_test_runner(
+            _base_record(),
+            verdicts=[_verdict(FOUR_PUBS[0], "no", subject="CHEBI:999999")],
+            check_coverage=True,
+        )
+
+
+def test_coverage_guard_passes_when_the_edge_is_covered():
+    """A covered edge satisfies the guard even when its verdicts keep every publication."""
+    entities = _create_test_runner(
+        _base_record(), verdicts=[_verdict(FOUR_PUBS[0], "yes")], check_coverage=True
+    )
+    association = [e for e in entities if isinstance(e, Association)][0]
+    assert association.publications == FOUR_PUBS
+
+
+@pytest.mark.parametrize("missing", [VERDICT_ARTIFACT_FILENAME, TEXT_LOCATION_ARTIFACT_FILENAME])
+def test_missing_artifact_raises(tmp_path: Path, missing: str) -> None:
+    """The transform cannot run without either artifact. Failing fast beats filtering or locating nothing."""
+    _write_verdict_artifact(tmp_path, [])
+    _write_text_location_artifact(tmp_path, [])
+    (tmp_path / missing).unlink()
+    runner = KozaRunner(
+        data=[_base_record()],
+        writer=MockKozaWriter(),
+        hooks=KozaTransformHooks(on_data_begin=[on_begin_filter_edges], transform_record=[transform_semmeddb_edge]),
+        input_files_dir=tmp_path,
+    )
+    with pytest.raises(FileNotFoundError, match=missing):
+        runner.run()
+
+
+# ---------------------------------------------------------------------------
+# Text locations
+# ---------------------------------------------------------------------------
+
+def _located_record(**overrides: object) -> dict:
+    """Return _base_record with kg2_ids [BASE_KG2_ID] and EVIDENCE as every publication's evidence."""
+    located = {"kg2_ids": [BASE_KG2_ID], "publications_info": {pmid: dict(EVIDENCE) for pmid in FOUR_PUBS}}
+    return _base_record(**(located | overrides))
+
+
+def _locations_by_pmid(entities: list) -> dict[str, tuple[list[int] | None, list[int] | None]]:
+    """Return the (subject, object) location in text of each emitted study result, keyed by PMID."""
+    association = next(e for e in entities if isinstance(e, Association))
+    study = next(iter(association.has_supporting_studies.values()))
+    return {r.xref[0]: (r.subject_location_in_text, r.object_location_in_text) for r in study.has_study_results}
+
+
+def test_text_locations_attach_from_the_row_of_the_records_kg2_id_and_pmid() -> None:
+    """Each study result gets the spans of its own (kg2_id, PMID evidence) row, and only that row.
+
+    The rows of the last two PMIDs sit under the kg2_ids sorted right before and after BASE_KG2_ID,
+    so a lookup that ignored the kg2_id or the PMID, or a loader that sliced past a kg2_id's own
+    rows, would locate them too.
+    """
+    text_locations = [_location_row(pmid) for pmid in FOUR_PUBS[:2]]
+    text_locations += [_location_row(FOUR_PUBS[2], BEFORE_KG2_ID), _location_row(FOUR_PUBS[3], AFTER_KG2_ID)]
+
+    entities = _create_test_runner(_located_record(), text_locations=text_locations)
+
+    assert _locations_by_pmid(entities) == {
+        FOUR_PUBS[0]: SPANS_BY_PMID[FOUR_PUBS[0]],
+        FOUR_PUBS[1]: SPANS_BY_PMID[FOUR_PUBS[1]],
+        FOUR_PUBS[2]: NOT_LOCATED,
+        FOUR_PUBS[3]: NOT_LOCATED,
+    }
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"publications_info": {p: {**EVIDENCE, "sentence": "Aspirin treats diabetes in rats."} for p in FOUR_PUBS}},
+        {"publications_info": {p: {**EVIDENCE, "subject score": "900"} for p in FOUR_PUBS}},
+    ],
+    ids=["another sentence", "other scores"],
+)
+def test_study_result_without_an_exact_match_gets_no_location(overrides: dict[str, object]) -> None:
+    """A row only fits the exact sentence and scores it was found for, so a stale row attaches nothing."""
+    text_locations = [_location_row(pmid) for pmid in FOUR_PUBS]
+
+    entities = _create_test_runner(_located_record(**overrides), text_locations=text_locations)
+
+    assert _locations_by_pmid(entities) == dict.fromkeys(FOUR_PUBS, NOT_LOCATED)
+
+
+@pytest.mark.parametrize(
+    "located_pmids,expectation",
+    [
+        (FOUR_PUBS, nullcontext()),
+        (FOUR_PUBS[:3], pytest.raises(RuntimeError, match="only 3 of 4 emitted TextMiningStudyResults")),
+    ],
+    ids=["all located", "3 of 4 located"],
+)
+def test_text_location_coverage_guard(located_pmids: list[str], expectation: AbstractContextManager[object]) -> None:
+    """A run fails when fewer than MIN_TEXT_LOCATION_COVERAGE of its study results got a location."""
+    with expectation:
+        _create_test_runner(
+            _located_record(),
+            verdicts=[_verdict(FOUR_PUBS[0], "yes")],
+            text_locations=[_location_row(pmid) for pmid in located_pmids],
+            check_coverage=True,
+        )
+
+
+def test_text_locations_doctests_pass() -> None:
+    """Run the text_locations doctests, which pin the evidence_fingerprint output the artifact is keyed by.
+
+    ``make test`` only collects ``tests/``, so CI runs these doctests through this test alone.
+    """
+    results = doctest.testmod(text_locations_module)
+    assert results.failed == 0
+    assert results.attempted > 0
+
+
+# ---------------------------------------------------------------------------
 # Publication capping
 # ---------------------------------------------------------------------------
 
-def test_cap_publications_under_threshold():
-    """Publications lists at or under PUBLICATIONS_CAP_THRESHOLD are returned unchanged."""
-    pubs = [f"PMID:{i}" for i in range(PUBLICATIONS_CAP_THRESHOLD)]
-    info = {p: {"subject score": "500", "object score": "500"} for p in pubs}
-    result_pubs, result_info = _cap_publications(pubs, info)
-    assert result_pubs == pubs
-    assert result_info == info
-
-
-def test_cap_publications_over_threshold():
-    """Publications lists over the threshold are trimmed by score + recency union."""
-    count = PUBLICATIONS_CAP_THRESHOLD * 3
-    pubs = [f"PMID:{i}" for i in range(count)]
-    info = {
-        p: {
-            "subject score": str(i),
-            "object score": str(i),
-            "publication date": f"{2000 + (i % 26)} Jan",
-        }
-        for i, p in enumerate(pubs)
-    }
-    result_pubs, result_info = _cap_publications(pubs, info)
-    assert len(result_pubs) <= 200
-    assert len(result_pubs) > 0
-    assert len(result_pubs) < count
-    assert set(result_info.keys()) == set(result_pubs)
-
-
-def test_cap_publications_integration():
-    """Transform caps publications for edges exceeding PUBLICATIONS_CAP_THRESHOLD."""
-    count = PUBLICATIONS_CAP_THRESHOLD + 100
-    many_pubs = [f"PMID:{i}" for i in range(count)]
-    pub_info = {
-        p: {
-            "sentence": f"Sentence for {p}",
-            "subject score": str(i * 10),
-            "object score": str(i * 10),
-            "publication date": f"{2000 + (i % 26)} Jan",
-        }
-        for i, p in enumerate(many_pubs)
-    }
-    record = _base_record(
-        publications=many_pubs,
-        publications_info=pub_info,
-    )
-    entities = _create_test_runner(record)
+def test_publications_under_cap_are_unchanged():
+    """Edges at or under MAX_PUBLICATIONS_PER_EDGE keep every publication."""
+    pubs = [f"PMID:{i}" for i in range(1, MAX_PUBLICATIONS_PER_EDGE + 1)]
+    entities = _create_test_runner(_base_record(publications=pubs))
     association = [e for e in entities if isinstance(e, Association)][0]
-    assert len(association.publications) <= 200
-    assert len(association.publications) < count
+    assert association.publications == pubs
+
+
+def test_publications_over_cap_trimmed_to_most_recent():
+    """Oversized edges keep the highest-numbered (most recent) PMIDs, in their original order."""
+    pubs = [f"PMID:{i}" for i in range(1, MAX_PUBLICATIONS_PER_EDGE + 101)]
+    entities = _create_test_runner(_base_record(publications=pubs))
+    association = [e for e in entities if isinstance(e, Association)][0]
+    assert association.publications == pubs[100:]
+
+
+def test_cap_applies_after_verdict_filtering():
+    """Rejected publications are removed first, so they do not use up the cap."""
+    pubs = [f"PMID:{i}" for i in range(1, MAX_PUBLICATIONS_PER_EDGE + 101)]
+    # reject the 100 most recent, leaving exactly the cap, so nothing is trimmed
+    verdicts = [_verdict(pmid, "no") for pmid in pubs[-100:]]
+    entities = _create_test_runner(_base_record(publications=pubs), verdicts=verdicts)
+    association = [e for e in entities if isinstance(e, Association)][0]
+    assert association.publications == pubs[:-100]
+
+
+def test_capped_publications_drop_their_supporting_studies():
+    """Capped-out PMIDs are removed from publications_info like rejected ones."""
+    pubs = [f"PMID:{i}" for i in range(1, MAX_PUBLICATIONS_PER_EDGE + 101)]
+    pub_info = {pmid: {"sentence": f"Sentence for {pmid}"} for pmid in pubs}
+    entities = _create_test_runner(_base_record(publications=pubs, publications_info=pub_info))
+    association = [e for e in entities if isinstance(e, Association)][0]
+
+    study = list(association.has_supporting_studies.values())[0]
+    assert len(study.has_study_results) == MAX_PUBLICATIONS_PER_EDGE
 
 
 def test_uncapped_mode_skips_capping(monkeypatch: pytest.MonkeyPatch):
@@ -517,24 +846,23 @@ def test_uncapped_mode_skips_capping(monkeypatch: pytest.MonkeyPatch):
     import translator_ingest.ingests.semmeddb.semmeddb as semmeddb_mod
     importlib.reload(semmeddb_mod)
 
-    count = PUBLICATIONS_CAP_THRESHOLD + 100
-    many_pubs = [f"PMID:{i}" for i in range(count)]
-    pub_info = {
-        p: {
-            "sentence": f"Sentence for {p}",
-            "subject score": str(i * 10),
-            "object score": str(i * 10),
-            "publication date": f"{2000 + (i % 26)} Jan",
-        }
-        for i, p in enumerate(many_pubs)
-    }
-    record = _base_record(
-        publications=many_pubs,
-        publications_info=pub_info,
-    )
-    entities = _create_test_runner(record)
-    association = [e for e in entities if isinstance(e, Association)][0]
-    assert len(association.publications) == count
+    pubs = [f"PMID:{i}" for i in range(1, MAX_PUBLICATIONS_PER_EDGE + 101)]
+    writer = MockKozaWriter()
+    with tempfile.TemporaryDirectory() as input_files_dir:
+        _write_verdict_artifact(Path(input_files_dir), [])
+        _write_text_location_artifact(Path(input_files_dir), [])
+        runner = KozaRunner(
+            data=[_base_record(publications=pubs)],
+            writer=writer,
+            hooks=KozaTransformHooks(
+                on_data_begin=[semmeddb_mod.on_begin_filter_edges],
+                transform_record=[semmeddb_mod.transform_semmeddb_edge],
+            ),
+            input_files_dir=Path(input_files_dir),
+        )
+        runner.run()
+    association = [e for e in writer.items if isinstance(e, Association)][0]
+    assert association.publications == pubs
 
     monkeypatch.delenv("SEMMEDDB_UNCAPPED")
     importlib.reload(semmeddb_mod)
