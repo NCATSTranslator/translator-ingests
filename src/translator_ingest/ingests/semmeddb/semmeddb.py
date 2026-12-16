@@ -18,6 +18,12 @@ change. The artifact is re-keyed from the checker's normalized ids to raw ids by
 Because a non-matching key silently means "keep", a coverage guard backstops the join: the
 fraction of checked edges that have any verdict row must be at least ``MIN_EDGE_COVERAGE``, or
 the transform fails instead of quietly passing everything through.
+
+Each supporting ``TextMiningStudyResult`` also gets ``subject_location_in_text`` and
+``object_location_in_text`` from a second artifact (see ``text_locations.py``), looked up by the
+record's single kg2_id and a fingerprint of the PMID's sentence and scores. A study result without
+a match gets no locations, so a second guard fails the transform when fewer than
+``MIN_TEXT_LOCATION_COVERAGE`` of the emitted study results got one.
 """
 
 import os
@@ -52,6 +58,13 @@ from biolink_model.datamodel.pydanticmodel_v2 import (
 from translator_ingest.util.biolink import build_association_knowledge_sources
 from translator_ingest.util.transform_utils import entity_id
 from translator_ingest.util.biolink import INFORES_SEMMEDDB
+from translator_ingest.ingests.semmeddb.text_locations import (
+    TEXT_LOCATION_ARTIFACT_FILENAME,
+    TextLocationIndex,
+    TextSpans,
+    evidence_fingerprint,
+    load_text_locations,
+)
 
 SEMMEDDB_SOURCES = build_association_knowledge_sources(primary=INFORES_SEMMEDDB)
 
@@ -92,6 +105,11 @@ DROP_SUPPORT_VALUES = frozenset({"no", "maybe"})
 # not judge). The same edges joined on the original normalized keys reach only 89.3%, so this
 # threshold catches a broken or drifted join with a wide margin on both sides.
 MIN_EDGE_COVERAGE = 0.95
+
+# minimum fraction of emitted TextMiningStudyResults that must get a text location, so a broken
+# join fails loudly instead of silently dropping every location. Measured on a full kg2.10.3
+# transform with the PMID filter and the publication cap on: 16,829,420 of 16,835,013 (99.97%).
+MIN_TEXT_LOCATION_COVERAGE = 0.95
 
 # edges left with more than this many publications after verdict filtering are trimmed to the
 # most recent ones (highest PMID number, since PMIDs are assigned chronologically). This bounds
@@ -337,11 +355,14 @@ def _filter_publications(
 
 def _extract_supporting_studies(
     publications_info: dict[str, dict[str, str]],
+    spans_by_fingerprint: dict[int, TextSpans],
+    state: dict[str, Any],
 ) -> dict[str, Study] | None:
     """Extract supporting text from publications_info and create Study objects.
 
     ``publications_info`` maps PMIDs to dicts with keys like ``sentence``,
-    ``publication date``, ``subject score``, and ``object score``.
+    ``publication date``, ``subject score``, and ``object score``. ``spans_by_fingerprint`` maps an
+    ``evidence_fingerprint`` to the subject and object spans in that evidence's sentence.
     """
     if not publications_info:
         return None
@@ -361,7 +382,15 @@ def _extract_supporting_studies(
         if pmid:
             tm_result.xref = [pmid]
 
+        spans = spans_by_fingerprint.get(evidence_fingerprint(pmid, info))
+        if spans is not None:
+            tm_result.subject_location_in_text = [spans.subject_start, spans.subject_end]
+            tm_result.object_location_in_text = [spans.object_start, spans.object_end]
+            state["text_mining_results_with_locations"] += 1
+
         text_mining_results.append(tm_result)
+
+    state["text_mining_results_emitted"] += len(text_mining_results)
 
     if not text_mining_results:
         return None
@@ -402,23 +431,31 @@ _STATE_DEFAULTS: dict[str, int] = {
     "edges_with_verdicts": 0,
     "publications_rejected": 0,
     "edges_rejected_by_verdicts": 0,
+    "text_mining_results_emitted": 0,
+    "text_mining_results_with_locations": 0,
 }
 
 
 @koza.on_data_begin(tag="filter_edges")
 def on_begin_filter_edges(koza: koza.KozaTransform) -> None:
-    """Initialize counters and load the PMID-checker verdicts."""
+    """Initialize counters and load the text locations and the PMID-checker verdicts."""
     koza.state["seen_node_ids"] = set()
     for key, default in _STATE_DEFAULTS.items():
         koza.state[key] = default
+
+    if koza.input_files_dir is None:
+        raise ValueError("No input_files_dir; the semmeddb transform needs its artifacts.")
+    location_file = Path(koza.input_files_dir) / TEXT_LOCATION_ARTIFACT_FILENAME
+    if not location_file.exists():
+        raise FileNotFoundError(f"Text-location artifact not found: {location_file}")
+    koza.log(f"Loading text locations from {location_file}...", level="INFO")
+    koza.state["text_location_index"] = load_text_locations(location_file)
 
     if not PMID_FILTER_ENABLED:
         koza.log("SEMMEDDB_UNFILTERED is set, keeping every publication the checker rejected.", level="WARNING")
         koza.state["verdict_index"] = {}
         return
 
-    if koza.input_files_dir is None:
-        raise ValueError("No input_files_dir; the semmeddb transform needs the PMID-checker verdicts.")
     artifact_file = Path(koza.input_files_dir) / VERDICT_ARTIFACT_FILENAME
     if not artifact_file.exists():
         raise FileNotFoundError(f"PMID-checker verdict artifact not found: {artifact_file}")
@@ -477,6 +514,26 @@ def on_end_filter_edges(koza: koza.KozaTransform) -> None:  # noqa: PLR0912
         "max_publications_per_edge": MAX_PUBLICATIONS_PER_EDGE,
         "pmid_filter_enabled": PMID_FILTER_ENABLED,
     }
+
+    emitted = s["text_mining_results_emitted"]
+    located = s["text_mining_results_with_locations"]
+    location_coverage = located / emitted if emitted else 0.0
+    koza.log(
+        f"  TextMiningStudyResults with a text location: {located} of {emitted} ({location_coverage:.2%})",
+        level="INFO",
+    )
+    koza.transform_metadata["text_locations"] = {
+        "text_mining_results_emitted": emitted,
+        "text_mining_results_with_locations": located,
+        "location_coverage": location_coverage,
+    }
+    if emitted and location_coverage < MIN_TEXT_LOCATION_COVERAGE:
+        raise RuntimeError(
+            f"Text-location coverage is {location_coverage:.4f}, below the required "
+            f"{MIN_TEXT_LOCATION_COVERAGE}: only {located} of {emitted} emitted TextMiningStudyResults "
+            f"got a location. The text-location artifact ({TEXT_LOCATION_ARTIFACT_FILENAME}) no longer "
+            f"matches the records this transform emits."
+        )
 
     if not PMID_FILTER_ENABLED:
         return
@@ -680,7 +737,11 @@ def transform_semmeddb_edge(
         association_kwargs, record, subject_id, object_id, predicate, koza.state,
     )
 
-    supporting_studies = _extract_supporting_studies(publications_info)
+    # The artifact is keyed by the record's kg2_id; every kg2.10.3 record carries exactly one.
+    kg2_ids: list[str] = record.get("kg2_ids", [])
+    text_location_index: TextLocationIndex = koza.state["text_location_index"]
+    spans_by_fingerprint = text_location_index.spans_for(kg2_ids[0]) if len(kg2_ids) == 1 else {}
+    supporting_studies = _extract_supporting_studies(publications_info, spans_by_fingerprint, koza.state)
     if supporting_studies:
         association.has_supporting_studies = supporting_studies
 

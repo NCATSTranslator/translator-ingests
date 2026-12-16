@@ -1,5 +1,4 @@
 """Biolink Model support for Translator Ingests"""
-from typing import Optional, Union
 from functools import lru_cache
 from importlib.resources import files
 
@@ -110,7 +109,7 @@ def get_treatment_indication_predicates() -> frozenset[str]:
     ))
 
 
-def parse_attributes(attributes: Optional[dict]) -> Optional[dict]:
+def parse_attributes(attributes: dict | None) -> dict | None:
     return (
         attributes
         if attributes is not None and len(attributes) > 0
@@ -138,7 +137,7 @@ def parse_attributes(attributes: Optional[dict]) -> Optional[dict]:
 #     }
 #   ]
 # }
-def knowledge_sources_from_trapi(source_list: Optional[list[dict]] ) -> Optional[list[RetrievalSource]]:
+def knowledge_sources_from_trapi(source_list: list[dict] | None ) -> list[RetrievalSource] | None:
     """
     Mapping TRAPI-style sources onto the Pydantic data model
     is relatively straightforward since the TRAPI model itself
@@ -161,7 +160,7 @@ def knowledge_sources_from_trapi(source_list: Optional[list[dict]] ) -> Optional
 
 
 def _build_retrieval_source(
-        source_spec: Union[str,tuple[str, list[str]]],
+        source_spec: str | tuple[str, list[str]],
         resource_role: ResourceRoleEnum
 ) -> RetrievalSource:
     if isinstance(source_spec, tuple):
@@ -180,9 +179,9 @@ def _build_retrieval_source(
     )
 
 def build_association_knowledge_sources(
-        primary: Union[str,tuple[str, list[str]]],
-        supporting: Optional[list[Union[str,tuple[str, list[str]]]]] = None,
-        aggregating: Optional[Union[str,tuple[str, list[str]]]] = None
+        primary: str | tuple[str, list[str]],
+        supporting: list[str | tuple[str, list[str]]] | None = None,
+        aggregating: str | tuple[str, list[str]] | None = None
 ) -> list[RetrievalSource]:
     """
     This function attempts to build a list of a well-formed RetrievalSource list
