@@ -261,12 +261,14 @@ def test_ppi_source_urls_identify_the_input_pair(koza_output):
     assert edges
     for edge in edges:
         source = next(source for source in edge["sources"] if source["resource_id"] == "infores:string")
-        assert len(source["source_record_urls"]) == 1
-        parsed = urlsplit(source["source_record_urls"][0])
-        assert parsed.netloc == "string-db.org"
+        # Interaction page first, subject network page second
+        assert len(source["source_record_urls"]) == 2
+        interaction, network = (urlsplit(url) for url in source["source_record_urls"])
+        assert interaction.netloc == network.netloc == "string-db.org"
 
-        # path now embeds the original record node identifiers,
+        # paths embed the original record node identifiers,
         # which need to be reversed engineered back to expectation
-        subject_id = edge["subject"]
-        object_id = edge["object"]
-        assert parsed.path == f"/interaction/{original_node[subject_id]}/{original_node[object_id]}"
+        subject = original_node[edge["subject"]]
+        low, high = sorted((subject, original_node[edge["object"]]))
+        assert interaction.path == f"/interaction/{low}/{high}"
+        assert network.path == f"/network/{subject}"
