@@ -591,6 +591,34 @@ def test_complex_portal_substitution(
     assert interaction_objects == set(expected_ids.values())
 
 
+def test_complex_with_repeated_subunit_accession_keeps_iuphar_id(context: KozaTransform, tmp_path: Path) -> None:
+    """Subunits that share an accession never match Complex Portal (GtoPdb 2026.3.1 target 3277)."""
+    copyfile(FIXTURES / "fixtures" / "ligands.csv", tmp_path / "ligands.csv")
+    (tmp_path / "complexportal_2697049.tsv").write_text(
+        COMPLEX_PORTAL_HEADER + "CPX-6147\tSARS-CoV-2 ORF8 complex\t2697049\tP0DTC8(2)\n"
+    )
+    row = {
+        "Target": "CoV 2'-O-methyltransferase",
+        "Target ID": "3277",
+        "Target Subunit IDs": "3276|3275",
+        "Target Gene Symbol": "",
+        "Target UniProt ID": "P0DTC8|P0DTC8",
+        "Target Species": "SARS-CoV-2",
+        "Ligand ID": "1",
+        "Ligand": "example ligand",
+        "Type": "Inhibitor",
+        "Action": "Inhibition",
+        "Endogenous": "FALSE",
+        "Ligand Context": "",
+        "PubMed ID": "123",
+    }
+    graph = list(transform_ingest_all(context, prepare(context, [row])))[0]
+
+    complexes = {node.id for node in graph.nodes if node.id.split(":")[0] in {"ComplexPortal", "IUPHARobj"}}
+    assert complexes == {"IUPHARobj:3277"}
+    assert {edge.object for edge in graph.edges if edge.predicate != "biolink:has_part"} == {"IUPHARobj:3277"}
+
+
 def test_species_qualified_components_survive_jsonl_and_merge_keys(context: KozaTransform, tmp_path: Path) -> None:
     """Written has_part edges keep species, and ORION merges per species, never across species (#510)."""
     human = RECORD | {

@@ -309,8 +309,16 @@ class TargetDescriptor:
 
     @property
     def complex_member_key(self) -> tuple[str, frozenset[str]] | None:
-        """Return the (taxon, canonical UniProt members) key used to match Complex Portal."""
+        """Return the (taxon, canonical UniProt members) key used to match Complex Portal.
+
+        A complex whose subunits repeat a canonical accession has no key, since its member set
+        does not tell its subunits apart. GtoPdb 2026.3.1 target 3277 (CoV 2'-O-methyltransferase,
+        subunits nsp16 and nsp10) lists ``P0DTC8|P0DTC8``, ORF8's accession, and would otherwise
+        match Complex Portal's ORF8 dimer CPX-6147.
+        """
         if self.iuphar_curie is None or not self.species_context_qualifier or not self.canonical_uniprot_ids:
+            return None
+        if len(self.canonical_uniprot_ids) < len(self.uniprot_ids):
             return None
         return self.species_context_qualifier, frozenset(self.canonical_uniprot_ids)
 
