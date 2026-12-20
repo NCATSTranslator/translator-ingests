@@ -47,6 +47,12 @@ class PipelineMetadata:
     # conflation and strict are configurable settings which control their respective aspects
     # normalization_conflation: whether to conflate genes/proteins and drugs/chemicals
     normalization_conflation: bool = True
+    # normalization_drug_chemical_conflation: whether conflation also merges drugs with their active ingredients.
+    # When this is off and normalization_conflation is on, only genes and proteins are conflated.
+    normalization_drug_chemical_conflation: bool = True
+    # normalization_corrections_version: version of the reviewed corrections applied to Node Normalizer answers
+    # (see translator_ingest.util.normalization_corrections), or None when none were applied
+    normalization_corrections_version: str | None = None
     # normalization_strict: enforce node normalization strictly and discard nodes that don't normalize and their edges
     normalization_strict: bool = True
     # merging_code_version: version of the ORION code that performs the merging process.
@@ -78,12 +84,26 @@ class PipelineMetadata:
     def get_composite_normalization_version(self) -> str:
         """get a string that represents a composite of the relevant versions and settings used in normalization,
         used to name the directories normalization results are stored in, and to determine if a specific normalization
-        has already been processed or not"""
+        has already been processed or not
+
+        >>> metadata = PipelineMetadata("ctd", babel_version="2026jul22", node_normalizer_version="2.5.1",
+        ...                             normalization_code_version="1.4.0")
+        >>> metadata.get_composite_normalization_version()
+        '2026jul22_2.5.1_1.4.0_conflated_strict'
+        >>> metadata.normalization_drug_chemical_conflation = False
+        >>> metadata.normalization_corrections_version = "0a1b2c3d"
+        >>> metadata.get_composite_normalization_version()
+        '2026jul22_2.5.1_1.4.0_conflated-genes-only_strict_corrected-0a1b2c3d'
+        """
         version = f"{self.babel_version}_{self.node_normalizer_version}_{self.normalization_code_version}"
         if self.normalization_conflation:
             version += "_conflated"
+            if not self.normalization_drug_chemical_conflation:
+                version += "-genes-only"
         if self.normalization_strict:
             version += "_strict"
+        if self.normalization_corrections_version:
+            version += f"_corrected-{self.normalization_corrections_version}"
         return version
 
     def generate_build_version(self) -> str:

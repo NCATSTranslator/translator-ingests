@@ -20,11 +20,14 @@ from koza.model.formats import OutputFormat as KozaOutputFormat
 from orion import (KGXGraphMetadata, generate_schema, MetaKnowledgeGraphBuilder, MERGING_CODE_VERSION,
                    get_current_node_norm_version, get_current_babel_version, NORMALIZATION_CODE_VERSION)
 
-from translator_ingest import INGESTS_PARSER_PATH, INGESTS_STORAGE_URL
+from translator_ingest import (INGESTS_PARSER_PATH, INGESTS_STORAGE_URL, INGESTS_DRUG_CHEMICAL_CONFLATION,
+                               INGESTS_NORMALIZATION_CORRECTIONS)
 from translator_ingest.merging import merge_single
 from translator_ingest.normalize import normalize_kgx_files
 from translator_ingest.util.metadata import (PipelineMetadata, get_kgx_source_from_rig, current_iso_date,
                                              to_translator_graph_metadata)
+from translator_ingest.util.normalization_corrections import (Corrections, check_corrections_fit_service,
+                                                               load_corrections)
 from translator_ingest.util.storage.local import (
     get_output_directory,
     get_source_data_directory,
@@ -305,7 +308,7 @@ def is_normalization_complete(pipeline_metadata: PipelineMetadata):
         return norm_nodes.exists() and norm_edges.exists() and norm_metadata.exists() and norm_map.exists()
 
 
-def normalize(pipeline_metadata: PipelineMetadata):
+def normalize(pipeline_metadata: PipelineMetadata, corrections: Corrections | None = None):
     logger.info(f"Starting normalization for {pipeline_metadata.source}...")
 
     # Check if this is a nodes-only ingest based on max_edge_count
@@ -347,6 +350,7 @@ def normalize(pipeline_metadata: PipelineMetadata):
         edges_output_file_path=str(norm_edge_path),
         normalization_metadata_file_path=str(norm_metadata_path),
         pipeline_metadata=pipeline_metadata,
+        corrections=corrections,
     )
     logger.info(f"Normalization complete for {pipeline_metadata.source}.")
 
@@ -512,6 +516,14 @@ def is_graph_metadata_complete(pipeline_metadata: PipelineMetadata):
     return graph_metadata_file_path.exists() and test_data_file_path.exists() and example_edges_file_path.exists()
 
 
+def get_build_storage_url(pipeline_metadata: PipelineMetadata) -> str:
+    """The storage location of the files of a build, which the build metadata records as its data."""
+    return (f"{INGESTS_STORAGE_URL}/{pipeline_metadata.source}/{pipeline_metadata.source_version}/"
+            f"transform_{pipeline_metadata.transform_version}/"
+            f"normalization_{pipeline_metadata.get_composite_normalization_version()}/"
+            f"merge_{MERGING_CODE_VERSION}/")
+
+
 def generate_graph_metadata(pipeline_metadata: PipelineMetadata):
     logger.info(f"Generating Graph Metadata for {pipeline_metadata.source}...")
 
@@ -522,10 +534,7 @@ def generate_graph_metadata(pipeline_metadata: PipelineMetadata):
     data_source_info = get_kgx_source_from_rig(pipeline_metadata.source)
     data_source_info.version = pipeline_metadata.source_version
 
-    storage_url = (f"{INGESTS_STORAGE_URL}/{pipeline_metadata.source}/{pipeline_metadata.source_version}/"
-                   f"transform_{pipeline_metadata.transform_version}/"
-                   f"normalization_{pipeline_metadata.get_composite_normalization_version()}/"
-                   f"merge_{MERGING_CODE_VERSION}/")
+    storage_url = get_build_storage_url(pipeline_metadata)
     pipeline_metadata.data = storage_url
     source_metadata = KGXGraphMetadata(
         id=storage_url,
@@ -621,7 +630,97 @@ def generate_latest_build_metadata(pipeline_metadata: PipelineMetadata):
                       data=pipeline_metadata.get_release_metadata())
 
 
-def run_pipeline(source: str, transform_only: bool = False, overwrite: bool = False):
+def use_existing_transform(source: str, source_version: str, transform_version: str) -> PipelineMetadata:
+    """Set up a pipeline run on the transform output of an earlier run, without downloading or transforming.
+
+    This rebuilds a source from the transform files a release was made from, for example with other
+    normalization settings, when the source data or the ingest code have changed since.
+
+    Args:
+        source: id of the source
+        source_version: version of the source data the transform files were made from
+        transform_version: version of the ingest code the transform files were made with
+
+    Returns:
+        PipelineMetadata ready for the normalization stage.
+    """
+    pipeline_metadata = PipelineMetadata(source, source_version=source_version, transform_version=transform_version)
+    transform_directory = get_transform_directory(pipeline_metadata)
+    # The two versions are directory names. Anything else, such as an empty text or a path, names another place.
+    named = (transform_directory.parent.name, transform_directory.name) == (source_version,
+                                                                            f"transform_{transform_version}")
+    # This is checked before the koza config is loaded, because loading it creates the directory.
+    if not (named and transform_directory.is_dir()):
+        raise FileNotFoundError(f"No transform output for {source} ({source_version}), "
+                                f"transform: {transform_version} in {transform_directory}")
+    load_koza_config(source, pipeline_metadata)
+    check_existing_transform(pipeline_metadata)
+    pipeline_metadata.source_download_date = get_recorded_download_date(pipeline_metadata)
+    return pipeline_metadata
+
+
+def check_existing_transform(pipeline_metadata: PipelineMetadata) -> None:
+    """Fail unless the transform directory holds the whole transform output that pipeline_metadata names.
+
+    That is a nodes file, an edges file unless the ingest writes no edges, and transform metadata that records
+    the same source and versions. An edges file next to an ingest that now writes no edges is an error too,
+    because normalization would leave those edges out.
+
+    The transform metadata holds no counts, so a file that was cut off at the end of a line passes this check.
+    """
+    transform_directory = get_transform_directory(pipeline_metadata)
+    nodes_file_path, edges_file_path = get_versioned_file_paths(
+        file_type=IngestFileType.TRANSFORM_KGX_FILES, pipeline_metadata=pipeline_metadata
+    )
+    # The lookup accepts any name that contains "nodes.jsonl", so a partly written "nodes.jsonl.partial" too.
+    if nodes_file_path is None or not nodes_file_path.name.endswith("nodes.jsonl"):
+        raise FileNotFoundError(f"No nodes file in {transform_directory}.")
+    writes_edges = pipeline_metadata.koza_config.get("max_edge_count") != 0
+    has_edges = edges_file_path is not None and edges_file_path.stat().st_size > 0
+    if writes_edges and not (has_edges and edges_file_path.name.endswith("edges.jsonl")):
+        raise FileNotFoundError(f"No edges file in {transform_directory}.")
+    if has_edges and not writes_edges:
+        raise ValueError(f"{transform_directory} holds edges, but the {pipeline_metadata.source} ingest is now "
+                         f"set to write none (max_edge_count: 0), so they would be left out.")
+
+    transform_metadata_path = get_versioned_file_paths(
+        file_type=IngestFileType.TRANSFORM_METADATA_FILE, pipeline_metadata=pipeline_metadata
+    )
+    if not transform_metadata_path.exists():
+        raise FileNotFoundError(f"No transform metadata in {transform_directory}.")
+    recorded = json.loads(transform_metadata_path.read_text())
+    expected = {"source": pipeline_metadata.source,
+                "source_version": pipeline_metadata.source_version,
+                "transform_version": pipeline_metadata.transform_version}
+    if any(recorded.get(key) != value for key, value in expected.items()):
+        raise ValueError(f"The transform metadata in {transform_directory} is for "
+                         f"{ {key: recorded.get(key) for key in expected} }, not for {expected}.")
+
+
+def run_pipeline(source: str,
+                 transform_only: bool = False,
+                 overwrite: bool = False,
+                 source_version: str | None = None,
+                 transform_version: str | None = None) -> None:
+    """Run the pipeline stages for one source.
+
+    With a source version and a transform version, the stages run on the transform output of an earlier run that
+    has these versions (see use_existing_transform). Otherwise the latest version of the source is downloaded and
+    transformed first.
+    """
+    if (source_version is None) != (transform_version is None):
+        raise ValueError("Provide both a source version and a transform version, or neither.")
+    if transform_version is not None:
+        pipeline_metadata = use_existing_transform(source, source_version, transform_version)
+    else:
+        pipeline_metadata = download_and_transform(source, overwrite=overwrite)
+    if transform_only:
+        return
+    build_from_transform(pipeline_metadata, overwrite=overwrite)
+
+
+def download_and_transform(source: str, overwrite: bool = False) -> PipelineMetadata:
+    """Download the latest version of a source and transform it into KGX files if that is not done already."""
     source_version = get_latest_source_version(source)
     pipeline_metadata: PipelineMetadata = PipelineMetadata(source, source_version=source_version)
     Path.mkdir(get_output_directory(pipeline_metadata), parents=True, exist_ok=True)
@@ -646,8 +745,12 @@ def run_pipeline(source: str, transform_only: bool = False, overwrite: bool = Fa
         )
     else:
         transform(pipeline_metadata)
-    if transform_only:
-        return
+    return pipeline_metadata
+
+
+def build_from_transform(pipeline_metadata: PipelineMetadata, overwrite: bool = False):
+    """Normalize, merge and validate the transform output of a source, and write its build metadata."""
+    source = pipeline_metadata.source
 
     # Normalize the post-transform KGX files
     # Note - ORION can use the biolink model to map predicates during normalization, but we decided not to do that.
@@ -658,6 +761,14 @@ def run_pipeline(source: str, transform_only: bool = False, overwrite: bool = Fa
     pipeline_metadata.node_normalizer_version = get_current_node_norm_version()
     pipeline_metadata.normalization_code_version = NORMALIZATION_CODE_VERSION
     pipeline_metadata.normalization_conflation = True
+    pipeline_metadata.normalization_drug_chemical_conflation = INGESTS_DRUG_CHEMICAL_CONFLATION
+    corrections = None
+    if INGESTS_NORMALIZATION_CORRECTIONS:
+        corrections = load_corrections(INGESTS_NORMALIZATION_CORRECTIONS)
+        check_corrections_fit_service(corrections,
+                                      babel_version=pipeline_metadata.babel_version,
+                                      node_normalizer_version=pipeline_metadata.node_normalizer_version)
+        pipeline_metadata.normalization_corrections_version = corrections.version
     pipeline_metadata.normalization_strict = NORMALIZATION_STRICT_OVERRIDES.get(source, True)
     # Now pipeline_metadata has everything it needs to check if the currently desired normalization is done already,
     # and settings to provide to the normalization stage.
@@ -667,7 +778,7 @@ def run_pipeline(source: str, transform_only: bool = False, overwrite: bool = Fa
             f"normalization: {pipeline_metadata.get_composite_normalization_version()}"
         )
     else:
-        normalize(pipeline_metadata)
+        normalize(pipeline_metadata, corrections)
 
     # Merge entities in post-normalization KGX files
     pipeline_metadata.merging_code_version = MERGING_CODE_VERSION
@@ -690,6 +801,9 @@ def run_pipeline(source: str, transform_only: bool = False, overwrite: bool = Fa
 
     pipeline_metadata.build_version = pipeline_metadata.generate_build_version()
     pipeline_metadata.build_date = current_iso_date()
+    # Set here and not only when the graph metadata is generated, so that a rerun that finds the graph metadata
+    # of an earlier build with these settings still records where the build is.
+    pipeline_metadata.data = get_build_storage_url(pipeline_metadata)
     if is_graph_metadata_complete(pipeline_metadata) and not overwrite:
         logger.info(
             f"Graph metadata already completed for {pipeline_metadata.source} ({pipeline_metadata.source_version})."
@@ -708,9 +822,15 @@ def run_pipeline(source: str, transform_only: bool = False, overwrite: bool = Fa
 @click.argument("source", type=str)
 @click.option("--transform-only", is_flag=True, help="Only perform the transformation.")
 @click.option("--overwrite", is_flag=True, help="Start fresh and overwrite previously generated files.")
-def main(source, transform_only, overwrite):
+@click.option("--source-version", type=str, default=None,
+              help="With --transform-version: build from the existing transform output of this source version.")
+@click.option("--transform-version", type=str, default=None,
+              help="With --source-version: build from the existing transform output of this transform version, "
+                   "without downloading or transforming.")
+def main(source, transform_only, overwrite, source_version, transform_version):
     setup_logging()
-    run_pipeline(source, transform_only=transform_only, overwrite=overwrite)
+    run_pipeline(source, transform_only=transform_only, overwrite=overwrite,
+                 source_version=source_version, transform_version=transform_version)
 
 
 if __name__ == "__main__":

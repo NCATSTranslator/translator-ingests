@@ -145,6 +145,9 @@ def test_single_source_value_is_shared():
     ("normalization_code_version", "1.5.0"),
     # Mixing conflation settings produces a graph that is only conflated in places.
     ("normalization_conflation", False),
+    ("normalization_drug_chemical_conflation", False),
+    # Cliques divided by reviewed corrections in one source would stay whole in the other.
+    ("normalization_corrections_version", "0a1b2c3d"),
 ])
 def test_diverging_values_raise(metadata_field, diverging_value):
     """Sources that disagree on Biolink or on how they were normalized must not be merged together."""

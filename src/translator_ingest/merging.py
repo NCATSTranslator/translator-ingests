@@ -191,7 +191,9 @@ SHARED_SOURCE_RELEASE_METADATA = ("biolink_version",
                                   "babel_version",
                                   "node_normalizer_version",
                                   "normalization_code_version",
-                                  "normalization_conflation")
+                                  "normalization_conflation",
+                                  "normalization_drug_chemical_conflation",
+                                  "normalization_corrections_version")
 
 
 def _read_source_release_metadata(source: str) -> PipelineMetadata:
