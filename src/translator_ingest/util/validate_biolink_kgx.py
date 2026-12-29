@@ -22,9 +22,11 @@ from translator_ingest.util.biolink import get_biolink_schema, get_current_bioli
 from translator_ingest.util.infores import (
     InforesCatalog,
     InforesValidationResult,
+    PrimarySourceProblem,
     check_infores_ids,
     get_edge_infores_ids,
     get_infores_catalog,
+    get_primary_source_problem,
 )
 from translator_ingest.util.storage.local import IngestFileName
 from translator_ingest.util.logging_utils import get_logger, setup_logging
@@ -117,15 +119,55 @@ def infores_validation_issues(result: InforesValidationResult) -> tuple[list[dic
     return errors, warnings
 
 
+PRIMARY_SOURCE_PROBLEM_MESSAGES = {
+    PrimarySourceProblem.MISSING: "Edges have no primary_knowledge_source in their sources",
+    PrimarySourceProblem.MULTIPLE: "Edges have more than one primary_knowledge_source in their sources",
+}
+
+
+def primary_source_validation_errors(primary_source_problems: Counter[PrimarySourceProblem]) -> list[dict]:
+    """Report entries for edges without exactly one primary knowledge source, one per kind of problem.
+
+    :param primary_source_problems: number of edges with each kind of primary knowledge source problem
+    """
+    errors = [
+        {
+            "type": "primary-knowledge-source-validation",
+            "severity": "ERROR",
+            "message": f"{PRIMARY_SOURCE_PROBLEM_MESSAGES[problem]} ({edge_count:,} edges)",
+            "instance_path": "edges",
+        }
+        for problem, edge_count in sorted(primary_source_problems.items())
+    ]
+    for error in errors:
+        logger.error(error["message"])
+    return errors
+
+
+def tally_edge_sources(
+    edge: dict, infores_edge_counts: Counter[str], primary_source_problems: Counter[PrimarySourceProblem]
+) -> None:
+    """Add one edge's infores ids and primary knowledge source problem, if any, to the running counts."""
+    infores_edge_counts.update(get_edge_infores_ids(edge))
+    problem = get_primary_source_problem(edge)
+    if problem is not None:
+        primary_source_problems[problem] += 1
+
+
 @dataclass(frozen=True)
 class InforesReport:
-    """Infores check results, split into the pieces that go into a validation report.
+    """Edge source attribution check results, split into the pieces that go into a validation report.
+
+    Covers infores ids checked against the catalog and the requirement that every edge has exactly
+    one primary knowledge source.
 
     :param catalog: provenance of the catalog that was checked against, for the report's ``infores_catalog``
-    :param errors: report entries for invalid infores ids, to add to the report's errors
+    :param errors: report entries for invalid infores ids and primary knowledge source problems, to add
+        to the report's errors
     :param warnings: report entries for deprecated infores ids, to add to the report's warnings
-    :param statistics: infores counts for the report's ``statistics`` section
-    :param issues: invalid and deprecated infores ids with their edge counts, for the report's ``issues`` section
+    :param statistics: infores and primary knowledge source counts for the report's ``statistics`` section
+    :param issues: invalid and deprecated infores ids with their edge counts, and edge counts for each
+        primary knowledge source problem, for the report's ``issues`` section
     """
 
     catalog: dict[str, str]
@@ -135,14 +177,20 @@ class InforesReport:
     issues: dict[str, dict[str, int]]
 
 
-def build_infores_report(infores_edge_counts: Counter[str], catalog: InforesCatalog) -> InforesReport:
-    """Check edge infores ids against the catalog and build the validation report pieces for them.
+def build_infores_report(
+    infores_edge_counts: Counter[str],
+    primary_source_problems: Counter[PrimarySourceProblem],
+    catalog: InforesCatalog,
+) -> InforesReport:
+    """Check edge source attribution and build the validation report pieces for it.
 
     :param infores_edge_counts: number of edges referencing each infores id
+    :param primary_source_problems: number of edges with each kind of primary knowledge source problem
     :param catalog: the infores catalog to check against
     """
     result = check_infores_ids(infores_edge_counts, catalog)
     errors, warnings = infores_validation_issues(result)
+    errors.extend(primary_source_validation_errors(primary_source_problems))
     return InforesReport(
         catalog=catalog.provenance(),
         errors=errors,
@@ -151,10 +199,13 @@ def build_infores_report(infores_edge_counts: Counter[str], catalog: InforesCata
             "distinct_infores_ids": result.distinct_count,
             "invalid_infores_count": len(result.invalid),
             "deprecated_infores_count": len(result.deprecated),
+            "edges_missing_primary_knowledge_source": primary_source_problems[PrimarySourceProblem.MISSING],
+            "edges_with_multiple_primary_knowledge_sources": primary_source_problems[PrimarySourceProblem.MULTIPLE],
         },
         issues={
             "invalid_infores": result.invalid,
             "deprecated_infores": result.deprecated,
+            "primary_knowledge_source": {problem.value: count for problem, count in sorted(primary_source_problems.items())},
         },
     )
 
@@ -207,6 +258,7 @@ def validate_large_kgx_files(nodes_file: Path, edges_file: Path) -> Dict[str, An
     missing_nodes = set()
     sampled_node_refs = set()  # Only track nodes from sampled edges
     infores_edge_counts = Counter()  # Counted over all edges, not just the sample
+    primary_source_problems = Counter()  # Counted over all edges, not just the sample
     MAX_MISSING_NODES = 1000  # Limit missing nodes to track
     SAMPLE_PERCENTAGE = 0.10
     MIN_SAMPLE_SIZE = 1000    # Minimum sample size for meaningful validation
@@ -248,7 +300,7 @@ def validate_large_kgx_files(nodes_file: Path, edges_file: Path) -> Dict[str, An
             if obj not in node_ids and len(missing_nodes) < MAX_MISSING_NODES:
                 missing_nodes.add(obj)
 
-        infores_edge_counts.update(get_edge_infores_ids(edge))
+        tally_edge_sources(edge, infores_edge_counts, primary_source_problems)
 
     # Rebuild node references from final sample to ensure accuracy
     sampled_node_refs = set()
@@ -313,8 +365,8 @@ def validate_large_kgx_files(nodes_file: Path, edges_file: Path) -> Dict[str, An
         except Exception as e:
             logger.error(f"Sample validation failed: {e}")
 
-    # Add infores errors and warnings (checked over all edges)
-    infores_report = build_infores_report(infores_edge_counts, infores_catalog)
+    # Add infores and primary knowledge source errors and warnings (checked over all edges)
+    infores_report = build_infores_report(infores_edge_counts, primary_source_problems, infores_catalog)
     errors.extend(infores_report.errors)
     warnings.extend(infores_report.warnings)
 
@@ -347,7 +399,7 @@ def validate_large_kgx_files(nodes_file: Path, edges_file: Path) -> Dict[str, An
             "edge_sample_size": len(edge_sample),
             "node_sample_size": len(node_sample),
             "note": "Large file - Biolink validation performed on random edge sample with matching nodes; "
-                    "reference integrity and infores checks cover all edges"
+                    "reference integrity, infores and primary knowledge source checks cover all edges"
         },
         "validation_status": ValidationStatus.PASSED if validation_passed else ValidationStatus.FAILED,
         "issues": {
@@ -433,17 +485,18 @@ def validate_kgx_consistency(nodes_file: Path, edges_file: Path) -> Dict[str, An
     node_ids = {node["id"] for node in nodes if "id" in node}
     edge_node_refs = set()
     infores_edge_counts = Counter()
+    primary_source_problems = Counter()
     for edge in edges:
         if "subject" in edge:
             edge_node_refs.add(edge["subject"])
         if "object" in edge:
             edge_node_refs.add(edge["object"])
-        infores_edge_counts.update(get_edge_infores_ids(edge))
+        tally_edge_sources(edge, infores_edge_counts, primary_source_problems)
 
     missing_nodes = edge_node_refs - node_ids
     orphaned_nodes = node_ids - edge_node_refs
 
-    infores_report = build_infores_report(infores_edge_counts, infores_catalog)
+    infores_report = build_infores_report(infores_edge_counts, primary_source_problems, infores_catalog)
     errors.extend(infores_report.errors)
     warnings.extend(infores_report.warnings)
 
