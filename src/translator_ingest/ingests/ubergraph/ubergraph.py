@@ -81,23 +81,20 @@ def get_latest_version() -> str:
 
 
 def get_biolink_prefix_map() -> dict:
-    try:
-        with importlib.resources.open_text("biolink_model.prefixmaps",
-                                          "biolink_model_prefix_map.json") as f:
-            biolink_prefix_map = json.load(f)
-    except Exception:
-        url = "https://w3id.org/biolink/biolink-model/biolink_model_prefix_map.json"
-        response = requests.get(url)
-        if response.status_code != 200:
-            response.raise_for_status()
-        biolink_prefix_map = response.json()
-
-    return biolink_prefix_map
+    """Load the Biolink Model prefix map bundled with the installed biolink-model package."""
+    return json.loads(
+        importlib.resources.files("biolink_model.prefixmaps")
+        .joinpath("biolink-model-prefix-map.json")
+        .read_text()
+    )
 
 
 def init_curie_converter() -> curies.Converter:
+    """Build an IRI-to-CURIE converter chaining the Biolink prefix map ahead of the OBO converter."""
     biolink_prefix_map = get_biolink_prefix_map()
-    iri_to_biolink_curie_converter = curies.Converter.from_prefix_map(biolink_prefix_map)
+    # strict=False: biolink-model 4.5.0 maps both 'icd11' and 'icd11.foundation' to the same
+    # URI prefix; neither is in EXTRACTED_ONTOLOGY_PREFIXES, so which one wins does not matter.
+    iri_to_biolink_curie_converter = curies.Converter.from_prefix_map(biolink_prefix_map, strict=False)
     iri_to_obo_curie_converter = curies.get_obo_converter()
 
     chain_converter = curies.chain([

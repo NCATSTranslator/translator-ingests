@@ -13,7 +13,7 @@ supporting_data_source_info:
         description: "GWAS summary statistics used as input to MAGMA analysis"
 
 source_info:
-  infores_id: "infores:geneticskp"
+  infores_id: "infores:genetics-data-provider"
   name: "GeneticsKP"
   description: >-
     GeneticsKP is a Translator Knowledge Provider that surfaces gene-disease and gene-phenotype
@@ -66,7 +66,7 @@ target_info:
       agent_type:
         - computational_model
       primary_knowledge_sources:
-        - "infores:geneticskp"
+        - "infores:genetics-data-provider"
       ui_explanation: >-
         This edge asserts that genetic variation in the subject gene is statistically associated
         with the object disease or phenotypic feature. The association is derived from MAGMA
@@ -75,7 +75,7 @@ target_info:
         statistical model rather than manual curation, these edges carry a knowledge level of
         'statistical_association' and an agent type of 'computational_model'. This ingest passes the
         pre-computed GeneticsKP KGX edges through with minimal transformation, attributing
-        infores:geneticskp as the primary knowledge source.
+        infores:genetics-data-provider as the primary knowledge source.
 
   node_type_info:
     - node_category: "biolink:Gene"

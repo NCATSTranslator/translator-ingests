@@ -56,6 +56,7 @@ def test_get_infores_catalog_reads_the_packaged_catalog():
     "infores_id,expected",
     [
         ("infores:bgee", InforesStatus.VALID),
+        ("infores:cureid", InforesStatus.VALID),
         ("infores:automat-cord19", InforesStatus.DEPRECATED),
         ("infores:not-a-real-source", InforesStatus.INVALID),
     ],
