@@ -327,7 +327,7 @@ requires-dist = [
     { name = "deepdiff", specifier = ">=8.6.1" },
     { name = "duckdb", specifier = ">=1.4.4" },
     { name = "hatchling" },
-    { name = "information-resource-registry", specifier = ">=1.2.2" },
+    { name = "information-resource-registry", specifier = ">=1.2.3" },
     { name = "kghub-downloader", specifier = ">=0.5.0" },
     { name = "koza", specifier = ">=2.6.1" },
     { name = "loguru", specifier = ">=0.7.3" },
@@ -1068,15 +1068,15 @@ wheels = [
 
 [[package]]
 name = "information-resource-registry"
-version = "1.2.2"
+version = "1.2.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "linkml-runtime" },
     { name = "pyyaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/75/ec/cd55d8ca0d872c2fba761ca28fbbfc63171dd4ad6dfdb63bb1853f310923/information_resource_registry-1.2.2.tar.gz", hash = "sha256:5b8d2bd8f181b6a312311fc8f2bc26c0a14caf9fc0b165ca2551dd2bc15e53f8", size = 119452, upload-time = "2026-11-12T01:09:22.036Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f7/96/ed8169ce8c3efff752b5279a3529a905ad44ed727b0488fda6df8f19f67b/information_resource_registry-1.2.3.tar.gz", hash = "sha256:8ca0e0d7c5db2b5423e929dc20c99ee2336c9f0173c18dd6a200e90e8a6e007f", size = 120360, upload-time = "2026-12-15T16:33:49.416Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/25/dc/c6321f3150b0516918a29c783d3050d597ae7a8644fb7026ef2ff5811841/information_resource_registry-1.2.2-py3-none-any.whl", hash = "sha256:0e026552eaaa30f73efbe1495189fccf5f3dd6cf9aae62981b7246f0cca99ffe", size = 102486, upload-time = "2026-11-12T01:09:20.707Z" },
+    { url = "https://files.pythonhosted.org/packages/39/b4/38aaf3cff5d05effe35b050b6d9492e7ca92b2397d46dca01cc03b9f6550/information_resource_registry-1.2.3-py3-none-any.whl", hash = "sha256:73e9e4b040e174244c7cb3a8dbad327cf3e5f8d6f69f968c2ce5ab454f380b56", size = 103387, upload-time = "2026-12-15T16:33:48.337Z" },
 ]
 
 [[package]]
