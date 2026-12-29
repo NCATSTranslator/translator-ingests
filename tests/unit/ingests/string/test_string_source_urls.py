@@ -11,10 +11,8 @@ from koza.model.writer import WriterConfig
 
 from translator_ingest.ingests.string.string import transform_string_ppi
 from translator_ingest.ingests.string.string_utils import (
-    string_network_url,
+    ALWAYS_PREDICATE,
     string_source_record_urls,
-    string_version_from_source_dir,
-	ALWAYS_PREDICATE
 )
 
 
@@ -30,8 +28,6 @@ def test_serialized_pair_links(tmp_path: Path, protein1: str, protein2: str, tax
     """Real Koza output preserves raw IDs for all three predicates and deduplicates reversal."""
     writer = JSONLWriter(str(tmp_path), "string", WriterConfig())
     context = KozaTransform(extra_fields={}, writer=writer, mappings={})
-    context.state["string_to_entrez"] = {protein1: ["NCBIGene:123"]}
-    context.state["string_version"] = "v12.0"
     record = {
         "protein1": protein1,
         "protein2": protein2,
@@ -94,36 +90,18 @@ def test_pair_url_rejects_invalid_or_mixed_taxa(protein1: str, protein2: str) ->
         string_source_record_urls(protein1, protein2)
 
 
-@pytest.mark.parametrize(
-    "version,host",
-    [
-        ("v12.0", "version-12-0.string-db.org"),
-        ("v13.0", "version-13-0.string-db.org"),
-        ("v12.5", "version-12-5.string-db.org")
-    ]
-)
-def test_links_follow_the_ingested_release(tmp_path: Path, version: str, host: str) -> None:
-    """The source record URL points at the STRING release whose files were ingested."""
-    source_data = tmp_path / "string" / version / "source_data"
-    source_data.mkdir(parents=True)
-    assert string_version_from_source_dir(source_data) == version
-    assert string_network_url(version) == f"https://{host}/cgi/network"
-
+def test_links_use_the_version_neutral_host(tmp_path: Path) -> None:
+    """Source record URLs are anchored to the version-neutral string-db.org host,
+    so they stay valid across STRING releases without per-release state."""
     writer = JSONLWriter(str(tmp_path), "string", WriterConfig())
     context = KozaTransform(extra_fields={}, writer=writer, mappings={})
-    context.state["string_to_entrez"] = {}
-    context.state["string_version"] = version
-    record = {"protein1": "9606.ENSP00000000233", "protein2": "9606.ENSP00000371175", "combined_score": "900"}
+    record = {
+        "protein1": "9606.ENSP00000000233",
+        "protein2": "9606.ENSP00000371175",
+        "combined_score": "900",
+        "experiments": "0",
+        "coexpression": "0",
+    }
     graph = transform_string_ppi(context, record)
     assert graph is not None
-    # Original source_record_urls were version specific, now anchored to version-neutral host
     assert {urlsplit(edge.sources[0].source_record_urls[0]).netloc for edge in graph.edges} == {'string-db.org'}
-
-
-@pytest.mark.parametrize("bad", ["12.0", "v12", "latest", "version-12-0"])
-def test_unversioned_inputs_fail(tmp_path: Path, bad: str) -> None:
-    """A source directory or version that does not name a STRING release is an error, not a guess."""
-    with pytest.raises(ValueError):
-        string_network_url(bad)
-    with pytest.raises(ValueError):
-        string_version_from_source_dir(tmp_path / "string" / bad / "source_data")

@@ -2,9 +2,7 @@
 Supporting variables and utility methods for the
 STRING protein–protein interaction ingest processing.
 """
-import re
 from typing import Any
-from pathlib import Path
 
 from biolink_model.datamodel.pydanticmodel_v2 import (
     Association,
@@ -60,17 +58,18 @@ COEXPRESSION_THRESHOLD = 750
 # (2026-11-17 Data Ingest WG decision). It is not yet in a Biolink release.
 ALWAYS_PREDICATE = "biolink:functionally_associated_with"
 
-# Channel-specific conditional edges. Each fires independently when its channel score
-# clears the per-channel threshold. See string.yaml channel_thresholds for values.
-CONDITIONAL_CHANNEL_PREDICATES: dict[str, str] = {
-    "experiments":  "biolink:directly_physically_interacts_with",
-    "coexpression": "biolink:coexpressed_with",
-}
-
-# Canonical default thresholds for one complete run.
-DEFAULT_THRESHOLDS: dict[str, int] = {
-    "experiments":    EXPERIMENTS_THRESHOLD,
-    "coexpression":   COEXPRESSION_THRESHOLD
+# Channel-specific conditional edges: channel -> (predicate, threshold). Each fires
+# independently when its channel score exceeds its threshold. Keeping the predicate
+# and threshold in one entry means a new channel cannot be added with a predicate
+# but no explicit threshold.
+#
+# INVARIANT: every threshold must stay >= COMBINED_SCORE_THRESHOLD, because the
+# string.yaml reader filter pre-drops rows with combined_score <= COMBINED_SCORE_THRESHOLD
+# before the transform sees them (enforced by
+# tests/unit/ingests/string/test_string.py::test_reader_filter_never_predrops_a_channel_row).
+CONDITIONAL_CHANNEL_EDGES: dict[str, tuple[str, int]] = {
+    "experiments":  ("biolink:directly_physically_interacts_with", EXPERIMENTS_THRESHOLD),
+    "coexpression": ("biolink:coexpressed_with", COEXPRESSION_THRESHOLD),
 }
 
 # KL/AT is fixed per edge type rather than row-derived.
@@ -103,49 +102,6 @@ PREDICATE_TO_ASSOCIATION_CLASS: dict[str, type[Association]] = {
     "biolink:directly_physically_interacts_with": PairwiseMolecularInteraction,
     "biolink:coexpressed_with":                   GeneToGeneCoexpressionAssociation,
 }
-
-# A STRING release as get_latest_version() returns it and as it names the pipeline's
-# data/string/<version>/ folder, e.g. "v12.0".
-STRING_VERSION_PATTERN = re.compile(r"v(?P<major>[0-9]+)\.(?P<minor>[0-9]+)")
-
-
-def string_version_from_source_dir(input_files_dir: str | Path) -> str:
-    """Return the STRING release whose files are in a pipeline source_data directory.
-
-    The pipeline downloads each release into data/string/<version>/source_data, so the
-    parent directory names the release the link files belong to.
-
-    >>> string_version_from_source_dir("data/string/v12.0/source_data")
-    'v12.0'
-    >>> string_version_from_source_dir("data/string/source_data")
-    Traceback (most recent call last):
-    ...
-    ValueError: Expected the STRING source data under data/string/<version>/source_data, got 'data/string/source_data'
-    """
-    version = Path(input_files_dir).parent.name
-    if STRING_VERSION_PATTERN.fullmatch(version) is None:
-        raise ValueError(
-            f"Expected the STRING source data under data/string/<version>/source_data, got {str(input_files_dir)!r}"
-        )
-    return version
-
-
-def string_network_url(version: str) -> str:
-    """Return the network page on STRING's stable host for one release.
-
-    Each release keeps its own host (version-<major>-<minor>.string-db.org), so links stay
-    consistent with the ingested files after STRING publishes a newer release.
-
-    >>> string_network_url("v12.0")
-    'https://version-12-0.string-db.org/cgi/network'
-    >>> string_network_url("v13.1")
-    'https://version-13-1.string-db.org/cgi/network'
-    """
-    match = STRING_VERSION_PATTERN.fullmatch(version)
-    if match is None:
-        raise ValueError(f"Expected a STRING version like 'v12.0', got {version!r}")
-    return f"https://version-{match['major']}-{match['minor']}.string-db.org/cgi/network"
-
 
 # Note on identifier scheme: for the three Translator-target taxa (human / mouse / rat),
 # STRING uses ENSEMBL protein identifiers exclusively — ENSP* (human), ENSMUSP* (mouse),
@@ -213,7 +169,7 @@ def string_source_record_urls(protein1: str, protein2: str) -> list[str]:
 
 def edges_for_row(record: dict[str, Any]) -> list[tuple[str, int]]:
     """
-    Return the list of (predicate, channel_score_or_None) tuples to emit for one
+    Return the list of (predicate, channel_score) tuples to emit for one
     STRING ".full" row under the 2026-07-17 edge model.
 
     Always includes (ALWAYS_PREDICATE, combined_score). Additionally, includes
@@ -247,15 +203,11 @@ def edges_for_row(record: dict[str, Any]) -> list[tuple[str, int]]:
     """
     combined = int(str(record.get("combined_score", 0)))
     result: list[tuple[str, int]] = [(ALWAYS_PREDICATE, combined)]
-    for channel, predicate in CONDITIONAL_CHANNEL_PREDICATES.items():
-        raw = record.get(channel)
-        if raw is None:
-            continue
-        try:
-            score = int(str(raw))
-        except (TypeError, ValueError):
-            continue
-        threshold = DEFAULT_THRESHOLDS.get(channel, EXPERIMENTS_THRESHOLD)
+    # A missing or non-numeric channel score raises (KeyError/ValueError) rather
+    # than silently dropping the channel's edge: a corrupt or reshuffled source
+    # row must fail the run, not shrink the graph.
+    for channel, (predicate, threshold) in CONDITIONAL_CHANNEL_EDGES.items():
+        score = int(str(record[channel]))
         if score > threshold:
             result.append((predicate, score))
     return result

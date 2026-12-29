@@ -1,7 +1,7 @@
 """
 STRING protein–protein interaction ingest (human, mouse, rat).
 
-Reads STRING's '{taxon}.protein.links.full.v12.0.txt.gz' (16 columns: 7
+Reads STRING's '{taxon}.protein.links.full.txt.gz' (16 columns: 7
 evidence channels + 6 orthology-transferred variants + combined_score) and emits
 up to three edge types per qualifying protein pair, following the 2026-07-17 call
 decisions as revised on 2026-11-17:
@@ -38,7 +38,6 @@ from translator_ingest.ingests.string.string_utils import (
     edges_for_row,
     sorted_pair_key,
     string_source_record_urls,
-    string_version_from_source_dir,
     make_string_ppi_edge,
     EDGE_KL_AT,
     COMBINED_SCORE_THRESHOLD,
@@ -94,11 +93,58 @@ def lookup_string_annotation(
     return annotation
 
 
-@koza.on_data_begin()
-def on_data_begin_string_ppi(koza_transform: koza.KozaTransform) -> None:
-    assert koza_transform.input_files_dir is not None, "Koza Transform 'input_files_dir' variable cannot be null!"
-    # Source record URLs point at the STRING release that was downloaded, not a pinned one.
-    koza_transform.state["string_version"] = string_version_from_source_dir(koza_transform.input_files_dir)
+def build_protein_node(
+        koza_transform: koza.KozaTransform,
+        string_protein_id: str,
+        protein_id: str,
+        taxon: str,
+) -> Protein:
+    """
+    Build (or fetch from the per-run cache) the annotated Protein node for one
+    STRING protein.
+
+    Each protein appears in hundreds of STRING rows, so the finished node is
+    cached in "koza_transform.state" keyed by STRING protein identifier: the
+    five annotation lookups run once per distinct protein, not once per row.
+
+    Multivalued annotation columns are comma-separated in the map and are split
+    here: every "source_id"/"disease_id" CURIE becomes its own xref entry, and
+    the first "symbol" serves as the node name (falling back to the Ensembl
+    gene description when no symbol is mapped).
+
+    :param koza_transform: KozaTransform holding the annotation map and node cache
+    :param string_protein_id: taxon-prefixed STRING protein identifier, e.g. "9606.ENSP00000000233"
+    :param protein_id: the corresponding ENSEMBL CURIE (node identifier)
+    :param taxon: the corresponding NCBITaxon CURIE
+    :return: annotated Protein node
+    """
+    node_cache: dict[str, Protein] = koza_transform.state.setdefault("protein_node_cache", {})
+    if string_protein_id in node_cache:
+        return node_cache[string_protein_id]
+
+    annotation = lookup_string_annotation(koza_transform, string_protein_id)
+    xrefs: list[str] = []
+    if annotation["source_id"]:
+        xrefs.extend(annotation["source_id"].split(","))
+    if annotation["disease_id"]:
+        # Unsure where else to stick a (human OMIM) disease
+        # identifier, so just add as a cross-reference
+        xrefs.extend(annotation["disease_id"].split(","))
+    symbols = annotation["symbol"].split(",") if annotation["symbol"] else []
+    entrez_ids = annotation["entrez_ids"]
+
+    node = Protein(
+        id=protein_id,
+        xref=xrefs if xrefs else None,
+        # if available, use the (first) associated gene symbol as the short name
+        name=symbols[0] if symbols else annotation["name"],
+        full_name=annotation["name"],
+        category=["biolink:Protein"],
+        in_taxon=[taxon],
+        equivalent_identifiers=entrez_ids.split(",") if entrez_ids else None,
+    )
+    node_cache[string_protein_id] = node
+    return node
 
 
 @koza.transform_record()
@@ -156,60 +202,11 @@ def transform_string_ppi(
     for pred, _ in new_edges:
         seen_edges.add(sorted_pair_key(subject_id, object_id, pred))
 
-    # Besides the Entrez identifiers (used as equivalent identifiers below), the
-    # annotation holds "name", "symbol", "source_id" and "disease_id"
-    # values, retrieved here for later addition to the nodes.
-    subject_annotation: dict[str, str | None] = lookup_string_annotation(koza_transform, subject_protein_id)
-    subject_entrez_ids = subject_annotation["entrez_ids"]
-    subject_equivalents = subject_entrez_ids.split(",") if subject_entrez_ids else None
-    subject_xrefs: list[str] = []
-    source_id = subject_annotation["source_id"]
-    if source_id:
-        subject_xrefs.append(source_id)
-    disease_id = subject_annotation["disease_id"]
-    if disease_id:
-        # Unsure where else to stick a (human OMIM) disease
-        # identifier, so just add as a cross-reference
-        subject_xrefs.append(disease_id)
-
-    subject_node = Protein(
-        id=subject_id,
-        xref=subject_xrefs if subject_xrefs else None,
-        
-        # if available, use the associated gene symbol as the short name
-        name=subject_annotation["symbol"] if subject_annotation["symbol"] else subject_annotation["name"],
-        
-        full_name=subject_annotation["name"],
-        category=["biolink:Protein"],
-        in_taxon=[subject_taxon],
-        equivalent_identifiers=subject_equivalents,
-    )
-
-    object_annotation = lookup_string_annotation(koza_transform, object_protein_id)
-    object_entrez_ids = object_annotation["entrez_ids"]
-    object_equivalents = object_entrez_ids.split(",") if object_entrez_ids else None
-    object_xrefs: list[str] = []
-    source_id = object_annotation["source_id"]
-    if source_id:
-        object_xrefs.append(source_id)
-    disease_id = object_annotation["disease_id"]
-    if disease_id:
-        # Unsure where else to stick a (human OMIM) disease
-        # identifier, so just add as a cross-reference
-        object_xrefs.append(disease_id)
-        
-    object_node = Protein(
-        id=object_id,
-        xref=object_xrefs if object_xrefs else None,
-
-        # if available, use the associated gene symbol as the short name
-        name=object_annotation["symbol"] if object_annotation["symbol"] else object_annotation["name"],
-
-        full_name=object_annotation["name"],
-        category=["biolink:Protein"],
-        in_taxon=[object_taxon],
-        equivalent_identifiers=object_equivalents,
-    )
+    # Besides the Entrez identifiers (used as equivalent identifiers), the
+    # annotation holds "name", "symbol", "source_id" and "disease_id" values,
+    # attached to each node by build_protein_node (cached per distinct protein).
+    subject_node = build_protein_node(koza_transform, subject_protein_id, subject_id, subject_taxon)
+    object_node = build_protein_node(koza_transform, object_protein_id, object_id, object_taxon)
 
     source_record_urls = string_source_record_urls(record["protein1"], record["protein2"])
     edges = [

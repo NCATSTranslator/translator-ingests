@@ -19,11 +19,12 @@ from translator_ingest.ingests.string.string import (
 )
 from translator_ingest.ingests.string.string_utils import (
     ALWAYS_PREDICATE,
-    CONDITIONAL_CHANNEL_PREDICATES,
+    COMBINED_SCORE_THRESHOLD,
+    CONDITIONAL_CHANNEL_EDGES,
     STRING_ANNOTATION_COLUMNS,
     STRING_ANNOTATION_MAP_NAME,
     edges_for_row,
-	parse_string_protein_id,
+    parse_string_protein_id,
     sorted_pair_key,
 )
 
@@ -113,7 +114,7 @@ def mock_koza() -> KozaTransform:
         writer=MockKozaWriter(),
         mappings=FIXTURE_STRING_TO_ANNOTATION
     )
-    mk.state = {"string_version": "v12.5"}
+    mk.state = {}
     return mk
 
 
@@ -256,7 +257,7 @@ def test_edges_for_row_carries_channel_score():
 
 
 def test_edges_for_row_non_predicate_channels_never_fire():
-    """Channels that have no entry in CONDITIONAL_CHANNEL_PREDICATES never
+    """Channels that have no entry in CONDITIONAL_CHANNEL_EDGES never
     add edges, even with very high scores."""
     row = {
         "combined_score": "900",
@@ -265,10 +266,39 @@ def test_edges_for_row_non_predicate_channels_never_fire():
         "homology": "999", "database": "999",
     }
     predicates = [p for p, _ in edges_for_row(row)]
-    # Only always-predicate; the other channels are not in CONDITIONAL_CHANNEL_PREDICATES.
+    # Only always-predicate; the other channels are not in CONDITIONAL_CHANNEL_EDGES.
     assert predicates == [ALWAYS_PREDICATE]
     for ch in ["textmining", "fusion", "cooccurence", "homology", "database"]:
-        assert ch not in CONDITIONAL_CHANNEL_PREDICATES
+        assert ch not in CONDITIONAL_CHANNEL_EDGES
+
+
+@pytest.mark.parametrize("channel", sorted(CONDITIONAL_CHANNEL_EDGES))
+@pytest.mark.parametrize("bad_score", ["", "ENSP00000000001", None])
+def test_edges_for_row_rejects_corrupt_channel_scores(channel: str, bad_score: str | None):
+    """A missing or non-numeric channel score fails loudly instead of silently
+    dropping the channel's edge (a corrupt source row must not shrink the graph)."""
+    row = {"combined_score": "900", "experiments": "800", "coexpression": "800"}
+    row[channel] = bad_score
+    with pytest.raises((ValueError, TypeError)):
+        edges_for_row(row)
+    del row[channel]
+    with pytest.raises(KeyError):
+        edges_for_row(row)
+
+
+def test_reader_filter_never_predrops_a_channel_row():
+    """The string.yaml reader pre-filter must equal COMBINED_SCORE_THRESHOLD and stay
+    at or below every conditional channel threshold, so it never drops a row whose
+    channel would have fired (the INVARIANT documented in string.yaml)."""
+    with open(STRING_INGEST_DIR / "string.yaml", encoding="utf-8") as yaml_fh:
+        ingest_spec = yaml.safe_load(yaml_fh)
+    [combined_score_filter] = ingest_spec["reader"]["filters"]
+    assert combined_score_filter["column"] == "combined_score"
+    assert combined_score_filter["inclusion"] == "include"
+    assert combined_score_filter["filter_code"] == "gt"
+    assert combined_score_filter["value"] == COMBINED_SCORE_THRESHOLD
+    for channel, (_, threshold) in CONDITIONAL_CHANNEL_EDGES.items():
+        assert combined_score_filter["value"] <= threshold, channel
 
 
 # ──── Transform tests ─────────────────────────────────────────────────────────
@@ -434,6 +464,24 @@ def test_transform_preserves_multimapping(mock_koza):
         "NCBIGene:1234",
         "NCBIGene:5678",
     ]
+
+
+def test_transform_splits_multivalued_annotation_columns(mock_koza):
+    """Comma-separated 'source_id'/'disease_id' values become one xref CURIE each
+    (never a comma-joined pseudo-CURIE), and a multi-symbol protein is named by
+    its first symbol (never a comma-joined name)."""
+    result = transform_string_ppi(mock_koza, _full_row(H1, H3, combined_score=952))
+    assert result is not None and result.nodes is not None
+    by_id = {n.id: n for n in list(result.nodes)}
+
+    multi = by_id["ENSEMBL:ENSP00000481152"]  # symbol="GENE1,GENE2", source_id="HGNC:1,HGNC:2"
+    assert multi.xref == ["HGNC:1", "HGNC:2"]
+    assert multi.name == "GENE1"
+
+    single = by_id["ENSEMBL:ENSP00000478725"]  # TP53-like: single-valued, with OMIM disease_id
+    assert single.xref == ["HGNC:11998", "OMIM:191170"]
+    assert single.name == "TP53"
+    assert single.full_name == "tumor protein p53"
 
 
 def test_transform_handles_missing_mapping(mock_koza):

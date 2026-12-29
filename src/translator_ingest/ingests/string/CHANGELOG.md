@@ -180,6 +180,13 @@ filter codes; no OR/compound/nested support), so that semantics is **not
 expressible** in the reader config. We therefore keep the per-channel logic in
 the transform and use Koza's `filters:` only as a coarse efficiency pre-filter.
 
+> **Superseded (2026-12-29):** the `transform.channel_thresholds:` mechanism
+> described below was never shipped. The code as merged declares the thresholds
+> as module constants in `string_utils.py` (`EXPERIMENTS_THRESHOLD` /
+> `COEXPRESSION_THRESHOLD`, carried per channel in `CONDITIONAL_CHANNEL_EDGES`),
+> and the reader pre-filter invariant is enforced by the unit test
+> `test_reader_filter_never_predrops_a_channel_row`.
+
 **Mechanism.** Thresholds are declared under a `transform.channel_thresholds:`
 block in `string.yaml` and surfaced to the transform via
 `KozaTransform.extra_fields` (the same pattern the `go_cam` ingest uses for its

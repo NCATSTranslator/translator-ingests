@@ -25,8 +25,9 @@ jobs:
       - name: Codespell
         uses: codespell-project/actions-codespell@v2
         with:
-          # Match Makefile CODESPELL_SKIP. **/*.ipynb: notebook outputs use base64 blobs and
-          # truncated HTML/table strings that split words mid-token—high false-positive rate for codespell.
-          # Also ignore data, site-packages, ingest-specific docs and Koza maps
-          skip: ./data/*,**/site-packages,**/*.ipynb,./src/docs/ingests/*,**/maps
+          # Keep identical to Makefile CODESPELL_SKIP so CI and local `make` agree.
+          # **/*.ipynb: notebook outputs use base64 blobs and truncated HTML/table
+          # strings that split words mid-token—high false-positive rate for codespell.
+          # Also ignore data, site-packages, EDA scratch directories and Koza maps
+          skip: ./data/*,**/site-packages,**/*.ipynb,**/eda,**/maps
           ignore_words_file: .codespellignore
