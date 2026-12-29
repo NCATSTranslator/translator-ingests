@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "beautifulsoup4>=4.14.2",
-    "biolink-model>=4.4.6",
+    "biolink-model>=4.5.0",
     # bmt 1.5.0 defaults to the biolink-model 4.4.4 schema, behind the pydantic model
     # above. Build Toolkits with get_biolink_model_toolkit(), which loads the installed
     # schema. Older bmt defaults to the 4.2.2 schema, which silently disagrees with the
