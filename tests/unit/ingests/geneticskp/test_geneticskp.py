@@ -11,8 +11,8 @@ from biolink_model.datamodel.pydanticmodel_v2 import (
 
 GENETICSKP_SOURCES = [
     RetrievalSource(
-        id="infores:geneticskp",
-        resource_id="infores:geneticskp",
+        id="infores:genetics-data-provider",
+        resource_id="infores:genetics-data-provider",
         resource_role=ResourceRoleEnum.primary_knowledge_source,
     )
 ]
