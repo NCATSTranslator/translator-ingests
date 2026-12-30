@@ -22,7 +22,59 @@ Basic development environment setup:
 - Run `uv sync` often to update environ after pipeline updates
 - And update (git) dependencies regularly too: `uv add --upgrade biolink-model` and `uv add --upgrade koza`
 
-## Writing code based on template
+## Choosing an ingest kind
+
+Use **Koza** when the source needs record-level transformation or an existing graph needs remodeling. Use
+**Tablassert** when upstream already supplies Tablassert-built KGX nodes, edges, and a generated Resource
+Ingest Guide (RIG). A Tablassert ingest has no source-specific transform: the installed Tablassert package
+validates and prunes the upstream graph, and the pipeline publishes the result with its RIG snapshot.
+
+## Writing a Tablassert ingest
+
+Create `<source>.py` containing `get_latest_version() -> str`, and a `tablassert.yaml` declaring the three
+upstream files. Do not also create a `<source>.yaml` Koza config, a `download.yaml`, or a committed RIG.
+
+Example:
+
+```yaml
+nodes:
+  url: https://huggingface.co/datasets/SkyeAv/drug-approvals-kp/resolve/main/{version}/DRUG_APPROVALS_KP_{version}.nodes.ndjson
+  path: drug_approvals_kp_nodes.jsonl
+edges:
+  url: https://huggingface.co/datasets/SkyeAv/drug-approvals-kp/resolve/main/{version}/DRUG_APPROVALS_KP_{version}.edges.ndjson
+  path: drug_approvals_kp_edges.jsonl
+rig:
+  url: https://huggingface.co/datasets/SkyeAv/drug-approvals-kp/resolve/main/{version}/DRUG_APPROVALS_KP_{version}.RIG.yaml
+  path: drug_approvals_kp_rig.yaml
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `nodes`, `edges`, `rig` | Yes | Objects, each containing its own `url` and `path`. |
+| `*.url` | Yes | Absolute HTTP(S) URL. `{version}` is filled with the upstream dataset release. |
+| `*.path` | Yes | A distinct bare filename. Node and edge paths must end in `nodes.jsonl` and `edges.jsonl`. |
+
+Unknown keys, reserved paths, duplicate paths, and ambiguous dual-kind declarations are rejected. The shared
+`translator_ingest.util.hf_releases.get_latest_dataset_version` helper can implement release discovery for
+Hugging Face datasets.
+
+### Execution and Biolink warnings
+
+The pipeline downloads the declared files, validates nodes, prunes invalid edges in a staging directory, and
+publishes non-empty graph outputs plus the upstream RIG. Validation failures leave downloaded inputs
+untouched and publish no partial generation. Rebuild with `make run SOURCES=dakp OVERWRITE=true` to fetch
+fresh copies of mutable upstream URLs.
+
+The Tablassert runtime is pinned centrally as `tablassert==23.0.1`; do not add a runtime version to the
+source declaration. If Tablassert reports a different Biolink Model version from the installed repo package,
+the pipeline logs a warning and continues. Later repo-side validation uses the installed repo model.
+
+Write functional pytest cases over small local records and negative cases, including failure and empty-output
+paths. Put real package and network checks under `tests/integration/`; `make test` runs them too. Useful
+commands are `make test`, `make run SOURCES=dakp OVERWRITE=true`, `make validate SOURCES=dakp`,
+`make validate-rigs`, and `make docs-build`.
+
+## Writing code based on template (Koza ingests)
 
 [Template](https://github.com/NCATSTranslator/translator-ingests/tree/main/src/translator_ingest/ingests/_ingest_template)
 
