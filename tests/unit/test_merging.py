@@ -3,8 +3,9 @@ import json
 import pytest
 import yaml
 
+from translator_ingest.util import tablassert
 from translator_ingest.util.metadata import (TRANSLATOR_BUILD_VERSION, TRANSLATOR_EDGE_COUNT,
-                                             TRANSLATOR_NODE_COUNT)
+                                             TRANSLATOR_NODE_COUNT, get_kgx_source_from_release_metadata)
 
 from translator_ingest import merging
 from translator_ingest.merging import (
@@ -23,6 +24,7 @@ from translator_ingest.release import (
 )
 from translator_ingest.util.metadata import PipelineMetadata
 from translator_ingest.util.storage.local import IngestFileName
+from tests.unit.test_tablassert_config import write_declaration
 
 # A source release with everything the merge requires of it.
 COMPLETE_RELEASE_METADATA = {
@@ -297,3 +299,87 @@ def test_merge_fails_fast_on_an_unreleased_source(merged_graph_sources):
     """A source that was never released cannot be merged, and the error names the source to release."""
     with pytest.raises(IOError, match="Create a release for never_released before attempting to merge it"):
         merge("test_graph", merged_graph_sources + ["never_released"])
+
+
+def released_provenance(source: str = "passthrough", version: str = "1.2.3") -> dict:
+    """Return one source entry in the shape serialized into released graph metadata."""
+    return {
+        "identifier": source,
+        "name": f"{source} released RIG",
+        "description": "Provenance preserved in the source release",
+        "version": version,
+    }
+
+
+def write_released_provenance(releases_path, source: str, entries: list[dict]) -> None:
+    """Add isBasedOn provenance to an existing source release's graph metadata."""
+    path = releases_path / source / "1.0.0" / RELEASE_GRAPH_METADATA_FILENAME
+    metadata = json.loads(path.read_text()) if path.exists() else {}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    metadata["isBasedOn"] = entries
+    path.write_text(json.dumps(metadata))
+
+
+def test_released_provenance_reconstructs_tablassert_source(releases_path, monkeypatch):
+    """A passthrough merge must cite its release without network access or a committed RIG."""
+    monkeypatch.setattr("translator_ingest.util.metadata.INGESTS_RELEASES_PATH", releases_path)
+    write_released_provenance(releases_path, "passthrough", [released_provenance()])
+    release = PipelineMetadata(source="passthrough", source_version="1.2.3", release_version="1.0.0")
+    source = get_kgx_source_from_release_metadata("passthrough", release)
+    assert source.name == "passthrough released RIG"
+    assert source.version == "1.2.3"
+    assert source.description == "Provenance preserved in the source release"
+
+
+@pytest.mark.parametrize("entry_count", [0, 2])
+def test_released_provenance_rejects_missing_and_duplicate_entries(releases_path, monkeypatch, entry_count):
+    """Zero or duplicate source entries cannot provide unambiguous merge provenance."""
+    monkeypatch.setattr("translator_ingest.util.metadata.INGESTS_RELEASES_PATH", releases_path)
+    write_released_provenance(releases_path, "passthrough", [released_provenance() for _ in range(entry_count)])
+    release = PipelineMetadata(source="passthrough", source_version="1.2.3", release_version="1.0.0")
+    with pytest.raises(ValueError, match="exactly one isBasedOn"):
+        get_kgx_source_from_release_metadata("passthrough", release)
+
+
+def test_released_provenance_rejects_source_version_mismatch(releases_path, monkeypatch):
+    """A release must not cite provenance for a different upstream dataset release."""
+    monkeypatch.setattr("translator_ingest.util.metadata.INGESTS_RELEASES_PATH", releases_path)
+    write_released_provenance(releases_path, "passthrough", [released_provenance(version="9.9.9")])
+    release = PipelineMetadata(source="passthrough", source_version="1.2.3", release_version="1.0.0")
+    with pytest.raises(ValueError, match="records version '9.9.9'"):
+        get_kgx_source_from_release_metadata("passthrough", release)
+
+
+def test_released_provenance_requires_release_version_and_graph_metadata(releases_path, monkeypatch):
+    """Missing release coordinates and missing metadata are explicit errors, not empty provenance."""
+    monkeypatch.setattr("translator_ingest.util.metadata.INGESTS_RELEASES_PATH", releases_path)
+    with pytest.raises(ValueError, match="no release version"):
+        get_kgx_source_from_release_metadata("passthrough", PipelineMetadata(source="passthrough"))
+    release = PipelineMetadata(source="passthrough", source_version="1.2.3", release_version="1.0.0")
+    with pytest.raises(IOError, match="Could not find released graph metadata"):
+        get_kgx_source_from_release_metadata("passthrough", release)
+
+
+def test_merge_uses_released_provenance_for_tablassert_source(releases_path, merged_graph_sources, monkeypatch):
+    """The complete merge path works after a passthrough source's committed RIG is removed."""
+    source = "source_a"
+    parser_path = releases_path / "ingests"
+    monkeypatch.setattr(tablassert, "INGESTS_PARSER_PATH", parser_path)
+    monkeypatch.setattr("translator_ingest.util.metadata.INGESTS_RELEASES_PATH", releases_path)
+    write_declaration(parser_path, source=source)
+    (parser_path / source / f"{source}_rig.yaml").unlink()
+    write_latest_release_metadata(
+        releases_path,
+        source,
+        **{**COMPLETE_RELEASE_METADATA, "build_version": f"{source}_build", "source_version": "1.2.3"},
+    )
+    write_released_provenance(releases_path, source, [released_provenance(source)])
+
+    merge("test_graph", merged_graph_sources)
+
+    graph_metadata_path = releases_path / "test_graph" / "1.0.0" / RELEASE_GRAPH_METADATA_FILENAME
+    provenance = json.loads(graph_metadata_path.read_text())["isBasedOn"]
+    source_entry = next(entry for entry in provenance if entry["identifier"] == source)
+    assert source_entry["name"] == "source_a released RIG"
+    assert source_entry["description"] == "Provenance preserved in the source release"
+    assert source_entry["version"] == "1.2.3"
