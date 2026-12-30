@@ -641,6 +641,8 @@ def test_chem_gene_edge_dropped_by_id_and_direction(direction: str, kept: bool):
     associations = [i for i in _run_edge_transform(_chem_gene_record("tmkp-test-chem-edge-1", direction))
                     if isinstance(i, Association)]
     assert len(associations) == (1 if kept else 0)
+    if kept:
+        assert associations[0].object_direction_qualifier == direction
 
 
 def _study_result(sentence_id: str, publication: str) -> dict:
@@ -713,6 +715,7 @@ def test_kept_gene_gene_edge_is_gene_regulates_gene_and_pruned():
                       if isinstance(i, Association)]
     assert isinstance(association, GeneRegulatesGeneAssociation)
     assert association.predicate == "biolink:regulates"
+    assert association.object_direction_qualifier == "downregulated"
     (study,) = association.has_supporting_studies.values()
     assert [r.id for r in study.has_study_results] == ["tmkp:test-supported-sentence"]
 
@@ -772,7 +775,8 @@ def _run_repaired_edge_transform(record: dict) -> list:
     return writer.items
 
 
-def test_repaired_gene_regulator_edge_is_gene_regulates_gene():
+@pytest.mark.parametrize("direction,expected", [("increased", "upregulated"), ("decreased", "downregulated")])
+def test_repaired_gene_regulator_edge_is_gene_regulates_gene(direction: str, expected: str):
     record = {
         "id": "tmkp-repair:test",
         "subject": "UniProtKB:P05112",
@@ -780,7 +784,7 @@ def test_repaired_gene_regulator_edge_is_gene_regulates_gene():
         "object": "UniProtKB:Q02413",
         "qualified_predicate": "biolink:causes",
         "object_aspect_qualifier": "activity_or_abundance",
-        "object_direction_qualifier": "decreased",
+        "object_direction_qualifier": direction,
         "relation": "biolink:GeneRegulatoryRelationship",
         "_attributes": json.dumps([_study_result("tmkp:test-supported-sentence", "PMID:2")]),
     }
@@ -788,7 +792,7 @@ def test_repaired_gene_regulator_edge_is_gene_regulates_gene():
     assert isinstance(association, GeneRegulatesGeneAssociation)
     assert association.predicate == "biolink:regulates"
     assert association.qualified_predicate == "biolink:causes"
-    assert association.object_direction_qualifier == "decreased"
+    assert association.object_direction_qualifier == expected
     assert association.knowledge_level == KnowledgeLevelEnum.not_provided
 
 
@@ -797,6 +801,7 @@ def test_repaired_chemical_edge_to_peptide_is_chemical_affects_gene():
     (association,) = [i for i in _run_repaired_edge_transform(record) if isinstance(i, Association)]
     assert isinstance(association, ChemicalAffectsGeneAssociation)
     assert association.object == "PR:000036009"
+    assert association.object_direction_qualifier == "decreased"
 
 
 def test_repaired_chem_disease_edge_is_contributes_to():
@@ -930,7 +935,7 @@ class TestTransformTmkpEdge:
 
     def test_gene_to_gene_with_qualifiers(self):
         """Gene regulation with a direction becomes GeneRegulatesGeneAssociation with biolink:regulates (as SIGNOR
-        models it), keeping the source qualifiers."""
+        models it), normalizing the direction qualifier."""
         record = {
             "subject": "NCBIGene:100",
             "predicate": "biolink:affects",
@@ -948,7 +953,7 @@ class TestTransformTmkpEdge:
         assert associations[0].predicate == "biolink:regulates"
         assert associations[0].qualified_predicate == "biolink:causes"
         assert associations[0].object_aspect_qualifier == "activity_or_abundance"
-        assert associations[0].object_direction_qualifier == "increased"
+        assert associations[0].object_direction_qualifier == "upregulated"
 
     @pytest.mark.parametrize(
         "record,expected_class",

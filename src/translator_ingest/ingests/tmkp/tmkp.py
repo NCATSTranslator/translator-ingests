@@ -649,6 +649,13 @@ def _edge_graph(record: Dict[str, Any], excluded_results: frozenset[str] = froze
         if value and key not in assoc_kwargs and key in assoc_class.model_fields:
             assoc_kwargs[key] = value
 
+    if assoc_class is GeneRegulatesGeneAssociation:
+        direction = assoc_kwargs["object_direction_qualifier"]
+        assoc_kwargs["object_direction_qualifier"] = {
+            "increased": "upregulated",
+            "decreased": "downregulated",
+        }.get(direction, direction)
+
     # For gene-disease 'contributes_to' edges, apply the canonical Biolink EPC pattern
     # as defaults: primary predicate 'affects', qualified predicate 'contributes_to', with
     # subject_form_or_variant_qualifier defaulting to 'modified_form' if not already set

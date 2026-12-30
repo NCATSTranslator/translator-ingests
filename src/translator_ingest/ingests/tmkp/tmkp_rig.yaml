@@ -212,8 +212,8 @@ target_info:
             - "activity_or_abundance"
         - property: "biolink:object_direction_qualifier"
           value_enumeration:
-            - "increased"
-            - "decreased"
+            - "upregulated"
+            - "downregulated"
       knowledge_level:
         - not_provided
       agent_type:
