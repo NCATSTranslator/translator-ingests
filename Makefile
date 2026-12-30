@@ -147,9 +147,14 @@ install: python
 
 .PHONY: test
 test:
-	$(RUN) pytest tests
+	$(RUN) pytest tests -m "not integration"
 	$(RUN) codespell --skip="$(CODESPELL_SKIP)" --ignore-words=.codespellignore
 	$(RUN) ruff check
+
+# Tests that depend on live external services (marked @pytest.mark.integration).
+.PHONY: test-integration
+test-integration:
+	$(RUN) pytest tests -m integration
 
 
 ### Running ###
