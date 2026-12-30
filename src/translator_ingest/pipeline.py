@@ -698,8 +698,14 @@ def run_pipeline(source: str, transform_only: bool = False, overwrite: bool = Fa
 
     passed = get_validation_result(pipeline_metadata)
     if not passed:
-        logger.warning(f"Validation did not pass for {pipeline_metadata.source}! Aborting...")
-        return
+        # Raise rather than return, so the process exits non-zero and CI reports this source as failed.
+        # The previous successful build stays the latest build, so it is what gets released.
+        validation_report_path = get_versioned_file_paths(
+            file_type=IngestFileType.VALIDATION_REPORT_FILE, pipeline_metadata=pipeline_metadata
+        )
+        error_message = f"Validation did not pass for {pipeline_metadata.source}. See {validation_report_path}"
+        logger.error(error_message)
+        raise RuntimeError(error_message)
 
     pipeline_metadata.build_version = pipeline_metadata.generate_build_version()
     pipeline_metadata.build_date = current_iso_date()
