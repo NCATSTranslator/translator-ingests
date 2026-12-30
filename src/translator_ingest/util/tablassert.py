@@ -105,9 +105,9 @@ class TablassertIngest(BaseModel):
         return self
 
 
-def declaration_path(source: str) -> Path:
+def declaration_path(source: str, parser_path: Path | None = None) -> Path:
     """Return a source's declaration path without checking whether it exists."""
-    return INGESTS_PARSER_PATH / source / DECLARATION_FILENAME
+    return (parser_path or INGESTS_PARSER_PATH) / source / DECLARATION_FILENAME
 
 
 def declares(source: str) -> bool:
@@ -115,9 +115,9 @@ def declares(source: str) -> bool:
     return declaration_path(source).is_file()
 
 
-def load(source: str) -> TablassertIngest:
+def load(source: str, parser_path: Path | None = None) -> TablassertIngest:
     """Load and validate a declaration, rejecting ambiguous dual-kind source directories."""
-    path = declaration_path(source)
+    path = declaration_path(source, parser_path)
     if not path.is_file():
         raise FileNotFoundError(f"Tablassert declaration not found for {source}: {path}")
     source_dir = path.parent
