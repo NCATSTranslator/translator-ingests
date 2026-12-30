@@ -232,7 +232,7 @@ css = [
 
 [[package]]
 name = "bmt"
-version = "1.5.0"
+version = "1.5.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "biolink-model" },
@@ -241,9 +241,9 @@ dependencies = [
     { name = "pyyaml" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/16/11/34a9aa62262bd46a05fcdea9fcb27d81d7c7f650986f2f8bd3379f76850b/bmt-1.5.0.tar.gz", hash = "sha256:f053e83897c8e4d11a5499ff7de3cd1b66b59cd28562ebddf88cb60ad4cec862", size = 137094, upload-time = "2026-08-11T01:07:44.092Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4b/79/d08413f34a6f124102b6f1f12eb1e57f561a40c329d4571b16b33ce7e65e/bmt-1.5.1.tar.gz", hash = "sha256:f9e89eb1981d0314b27ac908566de840e8bcdc3b3963460908b29bef0b549a68", size = 112619, upload-time = "2026-12-30T09:00:58.156Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/13/49/fdf58fd9d5ebbc9970656e2129270fce8aee987bab814662a1179d8cde23/bmt-1.5.0-py3-none-any.whl", hash = "sha256:2a9ca7b3b31102911d3b5e2c5973cb3c8a06334d4ac4ae0afb9df1990622db7c", size = 20429, upload-time = "2026-08-11T01:07:43.214Z" },
+    { url = "https://files.pythonhosted.org/packages/29/b8/46d32b15d49a5eaca28efddde60c8478966a834ee385203be13434cd6557/bmt-1.5.1-py3-none-any.whl", hash = "sha256:066112cc6b361a90e3f685dc61f2b5e2d7b9e22a02357ac4208e684fe57733fc", size = 20412, upload-time = "2026-12-30T09:00:56.995Z" },
 ]
 
 [[package]]
@@ -321,7 +321,7 @@ dev = [
 requires-dist = [
     { name = "beautifulsoup4", specifier = ">=4.14.2" },
     { name = "biolink-model", specifier = ">=4.5.0" },
-    { name = "bmt", specifier = ">=1.5.0" },
+    { name = "bmt", specifier = ">=1.5.1" },
     { name = "click", specifier = ">=8.0.0" },
     { name = "codespell", specifier = ">=2.4.1" },
     { name = "deepdiff", specifier = ">=8.6.1" },
@@ -2234,7 +2234,7 @@ name = "pexpect"
 version = "4.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "ptyprocess", marker = "sys_platform != 'emscripten' and sys_platform != 'win32'" },
+    { name = "ptyprocess" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/42/92/cc564bf6381ff43ce1f4d06852fc19a2f11d180f23dc32d9588bee2f149d/pexpect-4.9.0.tar.gz", hash = "sha256:ee7d41123f3c9911050ea2c2dac107568dc43b2d3b0c7557a33212c398ead30f", size = 166450, upload-time = "2023-11-25T09:07:26.339Z" }
 wheels = [
